@@ -27,13 +27,16 @@ _BLUEZ_ERROR_MAP = {
     "Does Not Exist": "Device not found. Try scanning again.",
     "Not Ready": "Bluetooth adapter is not ready. Try again in a moment.",
     "Connection refused": "Device refused the connection. Is it in pairing mode?",
+    "br-connection-refused": (
+        "Device refused the connection. Make sure it is powered on, in pairing mode, "
+        "and not connected to another device. If it persists, remove the device and pair it again."
+    ),
     "br-connection-canceled": "Connection was canceled (device may have been busy).",
     "br-connection-busy": "A connection attempt is already in progress. Please wait.",
     "le-connection-abort-by-local": "Connection aborted locally.",
     "Software caused connection abort": "Connection dropped unexpectedly. Try again.",
     "Host is down": "Device is not reachable. Make sure it is powered on and nearby.",
 }
-
 
 def _friendly_error(e: Exception) -> str:
     """Convert a DBusError or other exception to a user-friendly message."""
