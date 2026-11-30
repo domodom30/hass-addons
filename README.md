@@ -8,6 +8,10 @@
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/A1V11ZZTPI)
 
+<img src=".github/assets/addons-demo.gif" width="800" alt="Interfaces des add-ons TTLock (serrures et activité récente) et Bluetooth Audio Manager (périphériques audio)">
+
+⭐ **Les add-ons vous servent ? Une étoile sur le dépôt aide d'autres utilisateurs à les trouver.**
+
 </div>
 
 ---
@@ -27,8 +31,8 @@
 
 | Add-on | Version | Description | Architectures |
 |---|---|---|---|
-| [**TTLock**](./ttlock-hass-integration) | `3.1.2` | Intégration des serrures connectées TTLock via BLE, **sans cloud**. | amd64, armv7, armhf, i386, aarch64 |
-| [**Bluetooth Audio Manager**](./ha-bluetooth-audio-manager) | `3.3.6` | Gestion des périphériques audio Bluetooth (A2DP) avec appairage persistant et reconnexion automatique. | aarch64, amd64, armv7, armhf |
+| [**TTLock**](./ttlock-hass-integration) | `3.1.10` | Intégration des serrures connectées TTLock via BLE, **sans cloud**. | amd64, armv7, armhf, i386, aarch64 |
+| [**Bluetooth Audio Manager**](./ha-bluetooth-audio-manager) | `3.3.10` | Gestion des périphériques audio Bluetooth (A2DP) avec appairage persistant et reconnexion automatique. | aarch64, amd64, armv7, armhf |
 
 ---
 

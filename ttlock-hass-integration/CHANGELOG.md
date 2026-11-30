@@ -1,6 +1,124 @@
 # Changelog
 
 
+## [3.1.10] — 2026-11-30
+
+### 🎨 UI / UX
+
+- **New colour palette**: blue primary colour and red, green, orange, cyan and
+  purple status colours, with a darker variant in light mode for readability.
+- **Status colours kept inside Home Assistant**: errors, success, warnings,
+  info and accent now use the add-on palette even when the Home Assistant
+  theme is applied; backgrounds, text, borders, the primary colour and the
+  light/dark mode still follow Home Assistant.
+- The border of the "danger" settings card follows the error colour.
+
+
+## [3.1.9] — 2026-11-04
+
+### 🎨 UI / UX
+
+- **The interface follows the Home Assistant theme**: when opened through
+  Ingress, the UI now reads the active Home Assistant theme and applies it —
+  colours, light/dark mode, page background, glass cards, header and dialogs.
+  Changing the theme or the mode in Home Assistant updates the UI live, without
+  a reload. The light/dark toggle is hidden in that case (Home Assistant
+  decides); outside Home Assistant the built-in light and dark themes are
+  unchanged.
+
+
+## [3.1.8] — 2026-11-04
+
+### 🎨 UI / UX
+
+- **Lock card badges without their label**: battery, signal, auto-lock and
+  sound now show only the icon and the value, so the four badges fit on a
+  single line. The label is shown on hover ("label : value").
+
+
+## [3.1.7] — 2026-11-04
+
+### 🎨 UI / UX
+
+- **Compact lock card badges**: battery, signal, auto-lock and sound now show
+  icon, label and value on a single line in small pills (0.7rem, 14px icon,
+  no round icon chip), laid out side by side and wrapping only when the card
+  is too narrow. Hovering a badge shows "label : value".
+
+
+## [3.1.6] — 2026-10-13
+
+### 🎨 UI / UX
+
+- **Auto-lock and sound coloured by state** on the lock cards: green when
+  enabled, orange when disabled (they were always grey).
+- **Lock card information shown as badges**: battery, signal, auto-lock and
+  sound each sit in a rounded badge tinted with their state colour, with the
+  icon in a round chip; smaller value text (0.8rem) and more line spacing.
+- **MAC address in a badge** under the lock name, styled like the version
+  badge of the top bar, with a Bluetooth icon.
+
+
+## [3.1.5] — 2026-10-08
+
+### 🎨 UI / UX
+
+- **JSON editor for "Edit configuration"**: syntax highlighting, folding,
+  error markers and a tree view instead of a plain text area. Loaded only when
+  the dialog is opened, follows the light/dark theme.
+
+### 🐛 Fixed
+
+- **No more `null` in the configuration editor's `operationLog`**: the editor
+  received the in-memory journal (indexed by record number, one `null` per
+  unread record) instead of the compact one written to `lockData.json`.
+  Saving from the editor re-indexes the journal like a restart does.
+- **Lock name padded with `\u0000`** (`"R6_b89c5f\u0000\u0000…"`) in
+  `lockData.json` (`deviceCache`), `deviceInfoData.json`, the interface and the
+  MQTT device name: the name read from the lock is a fixed-size field padded
+  with NUL bytes. They are now stripped, and existing files are cleaned on the
+  next save.
+- **SDK 0.8.8**: the NUL padding is also stripped by the SDK itself when the
+  name is read from the lock.
+- **Activity log and recent activity frozen until the page was reloaded**: the
+  operations read automatically from the lock reached Home Assistant but never
+  the interface, which only fetched the log when a view was opened (the
+  dashboard only once per lock). The add-on now pushes the updated log to the
+  open pages after each automatic read.
+- **Only the first lock's log loaded with several locks**: loading the logs of
+  all locks at once dropped every request after the first one.
+
+
+## [3.1.4] — 2026-10-07
+
+### 🎨 UI / UX
+
+- **Activity log is now a dedicated page** instead of a modal dialog: "View
+  all" in the recent activity, the top bar menu and a lock's menu open
+  `#/activity` (all locks) or `#/activity/<address>` (one lock), with a back
+  button to the dashboard.
+- **Activity log laid out like the recent activity**: event, lock, credential
+  and date columns (stacked on mobile), newest first. The lock column is hidden
+  on a single lock's log; the auto-scroll switch is gone.
+- **Date filters show the date as DD/MM/YYYY** instead of the raw date object.
+- **Compact date pickers**: no large header, normal-weight day numbers (they
+  inherited the bold button style), applied to every date picker of the app.
+- **Lighter separators** in the recent activity and the activity log, and the
+  "When" column header is now "Date".
+- **No more hover effect on the lock cards** (lift, coloured border, shadow).
+
+
+## [3.1.3] — 2026-10-06
+
+### 🐛 Fixed
+
+- **Relative times shown in English** ("3 hours ago") in the recent activity
+  even with the interface in French: the French date locale was registered on
+  a second copy of the date library bundled by the frontend build, so the
+  language switch had no effect. Dates now follow the interface language
+  ("il y a 3 heures").
+
+
 ## [3.1.2] — 2026-10-06
 
 ### 🐛 Fixed

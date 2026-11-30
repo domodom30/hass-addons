@@ -245,6 +245,6 @@ export default {
 
 <style scoped>
 .danger-card {
-  border-color: rgba(239, 68, 68, 0.4) !important;
+  border-color: rgba(var(--v-theme-error), 0.4) !important;
 }
 </style>

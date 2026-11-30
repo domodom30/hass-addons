@@ -1,4 +1,4 @@
-## [3.3.9] — 2026-11-30
+## [3.3.11] — 2026-11-30
 
 ### 🐛 Fixed
 
@@ -9,6 +9,32 @@
 - **Log noise**: the `HA Bluetooth integration manages adapters` debug message
   is now logged only when the set of adapters changes, instead of every few
   seconds.
+
+---
+
+## [3.3.10] — 2026-11-04
+
+### 🎨 Improved
+
+- **The interface follows the Home Assistant theme**: when opened through
+  Ingress, the UI now reads the active Home Assistant theme and applies it —
+  colours, light/dark mode, page background, glass cards, header and dialogs.
+  Changing the theme or the mode in Home Assistant updates the UI live, without
+  a reload. The light/dark toggle is hidden in that case (Home Assistant
+  decides); outside Home Assistant the built-in light and dark themes are
+  unchanged.
+
+---
+
+## [3.3.9] — 2026-10-26
+
+### 🐛 Fixed
+
+- **Pending auto-reconnect cancelled when the device reconnects on its own**:
+  when a speaker came back through an incoming connection, the scheduled
+  reconnect attempt still fired and re-ran `Connect()` plus the post-connect
+  setup on an already connected device. The pending attempt is now cancelled
+  as soon as BlueZ reports `Connected=True`.
 
 ---
 
