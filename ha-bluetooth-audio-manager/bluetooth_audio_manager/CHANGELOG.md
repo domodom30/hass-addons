@@ -1,3 +1,17 @@
+## [3.3.11] — 2026-11-30
+
+### 🐛 Fixed
+
+- **Unreadable error on `br-connection-refused`**: when a speaker refuses the
+  connection, the UI now shows an explanatory message (check that the device is
+  powered on, in pairing mode and not connected elsewhere; remove and re-pair if
+  it persists) instead of the generic "Operation failed".
+- **Log noise**: the `HA Bluetooth integration manages adapters` debug message
+  is now logged only when the set of adapters changes, instead of every few
+  seconds.
+
+---
+
 ## [3.3.10] — 2026-11-04
 
 ### 🎨 Improved

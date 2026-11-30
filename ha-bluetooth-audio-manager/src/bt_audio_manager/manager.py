@@ -30,6 +30,9 @@ from .web.events import EventBus
 
 logger = logging.getLogger(__name__)
 
+# Last set of HA-managed adapter MACs logged (avoids repeating the same debug line)
+_last_logged_ha_bt_macs: set[str] = set()
+
 
 def _dbus_val(variant, default=None):
     """Unwrap a D-Bus Variant, or return *default* if *variant* is None."""
@@ -1642,8 +1645,10 @@ class BluetoothAudioManager:
             m = mac_re.search(uid) or mac_re.search(entry.get("title", ""))
             if m:
                 macs.add(m.group(1).upper())
-        if macs:
+        global _last_logged_ha_bt_macs
+        if macs and macs != _last_logged_ha_bt_macs:
             logger.debug("HA Bluetooth integration manages adapters: %s", macs)
+            _last_logged_ha_bt_macs = set(macs)
         return macs
 
     @staticmethod
