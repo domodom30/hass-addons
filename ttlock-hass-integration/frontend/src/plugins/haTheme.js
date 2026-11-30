@@ -8,6 +8,9 @@
  *     utilisées par la feuille de style injectée plus bas.
  * Le thème est réappliqué dès que Home Assistant change de thème ou de mode.
  * Hors de Home Assistant (dev, accès direct), rien ne change : thèmes light/dark.
+ * Les couleurs de statut (accent, success, warning, error, info) ne sont pas
+ * reprises de Home Assistant : elles restent celles de la palette de l'add-on,
+ * en variante claire ou sombre selon le mode détecté.
  */
 import { ref } from "vue";
 
@@ -23,12 +26,7 @@ const COLOR_VARS = {
   "on-surface": ["--primary-text-color"],
   "on-surface-variant": ["--secondary-text-color"],
   primary: ["--primary-color"],
-  accent: ["--accent-color", "--primary-color"],
   secondary: ["--secondary-text-color"],
-  success: ["--success-color"],
-  warning: ["--warning-color"],
-  error: ["--error-color"],
-  info: ["--info-color"],
   outline: ["--divider-color"],
   "outline-variant": ["--divider-color"],
 };
