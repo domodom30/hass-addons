@@ -1,6 +1,19 @@
 # Changelog
 
 
+## [3.1.10] — 2026-11-30
+
+### 🎨 UI / UX
+
+- **New colour palette**: blue primary colour and red, green, orange, cyan and
+  purple status colours, with a darker variant in light mode for readability.
+- **Status colours kept inside Home Assistant**: errors, success, warnings,
+  info and accent now use the add-on palette even when the Home Assistant
+  theme is applied; backgrounds, text, borders, the primary colour and the
+  light/dark mode still follow Home Assistant.
+- The border of the "danger" settings card follows the error colour.
+
+
 ## [3.1.9] — 2026-11-04
 
 ### 🎨 UI / UX
