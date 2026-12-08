@@ -32,7 +32,6 @@ test('publicité récente → aucune reprise', () => {
 });
 
 test('la serrure la plus récemment vue fait foi', () => {
-  // Une serrure hors de portée ne doit pas déclencher une reprise si une autre répond.
   assert.equal(
     shouldForceMonitorRecovery({
       monitoring: true,
@@ -72,9 +71,7 @@ test('cooldown: une seule reprise par fenêtre', () => {
     now: NOW
   };
   assert.equal(shouldForceMonitorRecovery({ ...params, lastRecoveryAt: 0 }), true);
-  // Reprise il y a une minute : on laisse la précédente agir.
   assert.equal(shouldForceMonitorRecovery({ ...params, lastRecoveryAt: ago(60_000) }), false);
-  // Passé la fenêtre, on retente.
   assert.equal(
     shouldForceMonitorRecovery({ ...params, lastRecoveryAt: ago(MONITOR_RECOVERY_COOLDOWN_MS + 1000) }),
     true

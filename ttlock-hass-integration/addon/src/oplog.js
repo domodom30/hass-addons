@@ -77,10 +77,7 @@ export function newestRecord(lock) {
  * @returns {Promise<number>} nombre d'enregistrements ajoutés
  */
 export async function probeAppendedOperations(lock, head) {
-  // Feature-detect : une évolution de la forme du SDK dégrade en « pas de sonde »
-  // (le flux 0xffff continue d'alimenter le journal) plutôt qu'en crash.
   if (typeof lock.probeOperationLog !== 'function' || !Array.isArray(lock.operationLog)) return 0;
-  // Cache froid : aucune tête connue, tout est nouveau.
   let cursor = head || { recordNumber: 0, operateDate: 0 };
   const deadline = Date.now() + PROBE_BUDGET_MS;
   let sequence = (cursor.recordNumber || 0) + 1;
@@ -88,32 +85,26 @@ export async function probeAppendedOperations(lock, head) {
   let wrapped = false;
   let added = 0;
   while (consecutiveEmpty < PROBE_MAX_CONSECUTIVE_EMPTY) {
-    // _oplogAbandoned : posé par le timeout de _processOperationLog pour couper le
-    // trafic BLE avant que le mutex ne soit relâché (pas de lecture orpheline).
     if (lock._oplogAbandoned || !lock.isConnected() || Date.now() >= deadline) break;
     let producedNewRecord = false;
     let nextSequence = null;
     try {
       const response = await lock.probeOperationLog(sequence);
-      // null = session perdue ou admin login échoué : inutile d'insister.
       if (response === null) break;
       nextSequence = response.sequence;
       for (const entry of response.data || []) {
         if (entry && typeof entry.recordNumber === 'number' && isNewerOperation(entry, cursor)) {
           lock.operationLog[entry.recordNumber] = entry;
-          cursor = entry; // la tête suit l'écriture du firmware
+          cursor = entry;
           producedNewRecord = true;
           added++;
         }
       }
     } catch (error) {
-      // Erreur BLE transitoire : traitée comme une sonde vide, la boucle décidera
-      // d'arrêter via consecutiveEmpty / isConnected().
     }
     consecutiveEmpty = producedNewRecord ? 0 : consecutiveEmpty + 1;
     if (!producedNewRecord && !wrapped && typeof nextSequence === 'number'
       && nextSequence > 0 && nextSequence < sequence) {
-      // Fin d'anneau signalée par le firmware : reprendre où il pointe, une seule fois.
       wrapped = true;
       sequence = nextSequence;
     } else {
@@ -185,12 +176,7 @@ export function selectNewOperations(operations, head, state = {}) {
  *   ce qui vient d'être découvert de ce qu'il connaissait déjà.
  */
 export async function readOperationLogIncremental(lock) {
-  // all=false : uniquement le flux 0xffff, qui rafraîchit lock.operationLog.
   await lock.getOperationLog(false, false);
-  // adminAuth est relevé ICI, tant que la session est vivante. Le tester seulement à la
-  // fin produisait un faux négatif systématique : la serrure se self-déconnecte souvent
-  // juste après la dernière commande, et onDisconnected remet adminAuth à false même
-  // quand la lecture a parfaitement abouti.
   const adminOk = lock.adminAuth === true;
   const head = newestRecord(lock);
   if (adminOk) {

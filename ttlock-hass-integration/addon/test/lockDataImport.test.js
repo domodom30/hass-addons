@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isPairedEntry, validateLockDataImport } from '../src/lockDataImport.js';
 
-// Identifiants factices : seule leur présence compte.
 const creds = () => ({ aesKey: 'k', admin: { adminPs: 'p', unlockKey: 'u' } });
 const paired = (address) => ({ address, privateData: creds() });
 const A = 'E1:58:1B:3A:60:5E';
@@ -49,7 +48,6 @@ test('serrure connue avec entrée incomplète : acceptée (le store garde ses id
 test('suppressions autorisées mais signalées', () => {
   assert.deepEqual(validateLockDataImport([paired(A)], [paired(A), paired(B)]), { ok: true, removed: [B] });
   assert.deepEqual(validateLockDataImport([], [paired(A), paired(B)]), { ok: true, removed: [A, B] });
-  // Une entrée sans identifiants n'était pas une serrure utilisable : pas signalée.
   assert.deepEqual(validateLockDataImport([], [{ address: B }]), { ok: true, removed: [] });
 });
 

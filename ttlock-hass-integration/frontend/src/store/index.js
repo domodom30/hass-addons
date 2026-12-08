@@ -177,8 +177,6 @@ const store = createStore({
         }
       }
       state.operations = newOperations;
-      // Un journal poussé par le module (lecture automatique) n'est pas la réponse à
-      // une lecture en cours : il ne doit pas arrêter le spinner « Rafraîchir ».
       if (!data.pushed) state.waitingOperations = false;
     },
     setWaitingConfig(state, isWaiting) {
@@ -227,8 +225,6 @@ const store = createStore({
         api = new Api(store);
         await api.connect();
         commit('setReady');
-        // Données fictives de développement (opt-in via VITE_MOCK). En build de
-        // prod, import.meta.env.DEV vaut false → bloc et import éliminés.
         if (import.meta.env.DEV && import.meta.env.VITE_MOCK) {
           const { installMockData } = await import('../mock/devData');
           installMockData(store);
@@ -299,13 +295,8 @@ const store = createStore({
       api.calibrateTime(lockAddress);
     },
     async readOperations({ state, commit }, payload) {
-      // Rétrocompat : un dispatch avec une simple adresse (string) vaut cache seul
-      // (reload=false). Le rejeu des requêtes pending après reconnexion WS passe une
-      // string, donc il ne redéclenche jamais de lecture BLE bloquante.
       const address = typeof payload === 'string' ? payload : payload.address;
       const reload = typeof payload === 'string' ? false : !!payload.reload;
-      // Cache seul : lecture locale côté module, sans BLE. Pas de garde-fou ici —
-      // sinon, en chargeant plusieurs serrures d'affilée, seule la première partait.
       if (!reload) {
         api.requestOperations(address, false);
         return;

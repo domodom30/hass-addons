@@ -51,10 +51,6 @@ class Store {
 
   setLockData(newData) {
     const incoming = Array.isArray(newData) ? newData : [];
-    // Guard against credential loss: the SDK emits updatedLockData on both
-    // dataUpdated AND lockReset, and an entry observed mid-failed-connect can
-    // be missing its admin block. Without this check a single degraded emit
-    // would overwrite lockData.json and permanently break checkAdmin.
     const prevByAddress = new Map();
     for (const entry of this.lockData) {
       if (entry && entry.address) prevByAddress.set(entry.address, entry);
@@ -67,7 +63,6 @@ class Store {
         console.warn(`Refusing to persist degraded lockData for ${entry && entry.address} — keeping previous credentials`);
         return prev;
       }
-      // No valid prior entry (e.g. a brand-new lock still mid-pairing) — keep as-is.
       return entry;
     });
     this.saveData();
@@ -231,7 +226,7 @@ class Store {
   setLastProcessedRecord(address, recordNumber) {
     if (!address || typeof recordNumber !== 'number') return;
     if (!this.deviceInfoData[address]) this.deviceInfoData[address] = {};
-    if (this.deviceInfoData[address].lastProcessedRecord === recordNumber) return; // no-op
+    if (this.deviceInfoData[address].lastProcessedRecord === recordNumber) return;
     this.deviceInfoData[address].lastProcessedRecord = recordNumber;
     this.saveData();
   }
@@ -255,7 +250,7 @@ class Store {
   setLastProcessedDate(address, operateDate) {
     if (!address || typeof operateDate !== 'number') return;
     if (!this.deviceInfoData[address]) this.deviceInfoData[address] = {};
-    if (this.deviceInfoData[address].lastProcessedDate === operateDate) return; // no-op
+    if (this.deviceInfoData[address].lastProcessedDate === operateDate) return;
     this.deviceInfoData[address].lastProcessedDate = operateDate;
     this.saveData();
   }
@@ -282,7 +277,7 @@ class Store {
     if (!address || (kind !== 'op' && kind !== 'unlock')) return;
     if (!this.deviceInfoData[address]) this.deviceInfoData[address] = {};
     if (!this.deviceInfoData[address].lastPublished) this.deviceInfoData[address].lastPublished = {};
-    if (this.deviceInfoData[address].lastPublished[kind] === recordNumber) return; // no-op
+    if (this.deviceInfoData[address].lastPublished[kind] === recordNumber) return;
     this.deviceInfoData[address].lastPublished[kind] = recordNumber;
     this.saveData();
   }
@@ -327,7 +322,7 @@ class Store {
     if (!address || typeof recordNumber !== 'number' || typeof operateDate !== 'number') return;
     if (!this.deviceInfoData[address]) this.deviceInfoData[address] = {};
     const current = this.deviceInfoData[address].lastPublishedEvent;
-    if (current && current.recordNumber === recordNumber && current.operateDate === operateDate) return; // no-op
+    if (current && current.recordNumber === recordNumber && current.operateDate === operateDate) return;
     this.deviceInfoData[address].lastPublishedEvent = { recordNumber, operateDate };
     this.saveData();
   }
@@ -431,8 +426,6 @@ class Store {
       await fs.access(this.settingsPath + '/lockData.json');
       const lockDataTxt = (await fs.readFile(this.settingsPath + '/lockData.json')).toString();
       const parsed = JSON.parse(lockDataTxt);
-      // Ré-indexe operationLog par recordNumber : le fichier est dense (sans null) mais le
-      // SDK attend un tableau creux indexé par recordNumber (cf. _reindexOperationLog).
       this.lockData = (Array.isArray(parsed) ? parsed : []).map((entry) =>
         this._reindexOperationLog(this._cleanDeviceCache(entry)));
     } catch (error) {
@@ -486,11 +479,6 @@ class Store {
   }
 
   async saveData() {
-    // Sérialise les écritures : les appels fire-and-forget concurrents (setLockData,
-    // setDeviceInfo, setLockFeatures, alias…) ne doivent jamais se disputer le même nom
-    // de .tmp, sinon le premier rename consomme le fichier et les suivants tombent sur
-    // ENOENT. La coalescence fusionne les rafales — chaque _doSaveData() relit l'état
-    // mémoire courant à son exécution, donc on persiste toujours la version la plus récente.
     this._savePending = true;
     if (this._saving) return this._saveChain;
     this._saving = true;
@@ -511,17 +499,11 @@ class Store {
     try {
       const lockPath = this.settingsPath + '/lockData.json';
       const tmpLock = lockPath + '.tmp';
-      // Keep one generation of backup so credentials are recoverable if a
-      // degraded write ever slips through (manual restore of lockData.json.bak).
       try {
         await fs.copyFile(lockPath, lockPath + '.bak');
       } catch (error) {
         if (error.code !== 'ENOENT') console.warn('lockData.json backup failed:', error.message);
       }
-      // Densifie operationLog avant écriture : le tableau en mémoire est creux (indexé par
-      // recordNumber côté SDK), donc JSON.stringify sèmerait un `null` par recordNumber non
-      // lu. On densifie TOUJOURS (pas seulement au-delà de 300) pour que le fichier ne
-      // contienne aucun `null`, tout en bornant aux 300 opérations les plus récentes.
       const lockDataToSave = this.getLockDataForExport();
       await fs.writeFile(tmpLock, Buffer.from(JSON.stringify(lockDataToSave)));
       await this.fileDataRename(tmpLock, lockPath);
@@ -537,7 +519,6 @@ class Store {
     }
     try {
       const tmpDeviceInfo = this.settingsPath + '/deviceInfoData.json.tmp';
-      // S'assurer que le répertoire existe avant d'écrire (utile en dev ou premier démarrage).
       await fs.mkdir(this.settingsPath, { recursive: true }).catch((mkdirErr) => {
         if (mkdirErr.code !== 'EEXIST') console.warn('deviceInfoData mkdir failed:', mkdirErr.message);
       });

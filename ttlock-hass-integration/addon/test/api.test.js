@@ -6,9 +6,6 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// api/index.js importe le SDK (binding noble natif) et `ws` : tous deux substitués. Le
-// serveur WebSocket factice expose ses options (verifyClient) et permet d'injecter des
-// connexions et des messages comme le ferait `ws` ≥ 8 (texte reçu en Buffer).
 const sdkStub = `
   import { EventEmitter } from 'node:events';
   export class TTLockClient extends EventEmitter {}
@@ -279,7 +276,6 @@ test('config : import invalide refusé, store intact, identifiants absents des l
     [JSON.stringify([{ address: 'pas-une-mac', privateData: lock.privateData }]), 'Invalid config: entry 1 has an invalid or missing address'],
     [JSON.stringify([lock, lock]), `Invalid config: duplicate address ${ADDRESS}`],
     [JSON.stringify([lock, { address: 'C4:11:22:33:44:55' }]), /^Invalid config: C4:11:22:33:44:55: missing lock credentials/],
-    // Ce type d'erreur (« Unexpected token ») cite un extrait de l'entrée dans son message.
     ['[{"aesKey": SECRET-AES}]', 'Failed to set config']
   ];
   for (const [payload, expected] of cases) {
@@ -310,7 +306,6 @@ test('config : import valide appliqué ; suppression autorisée mais journalisé
   assert.deepEqual(store.getLockData(), [a, b]);
   assert.deepEqual(calls.map((c) => c[0]), ['updateClientLockDataFromStore', 'startScan']);
 
-  // Entrée incomplète pour une serrure connue : ses identifiants sont conservés.
   sent = await send({ type: 'config', data: { set: JSON.stringify([a, { address: b.address, battery: 10 }]) } });
   assert.deepEqual(sent, [{ type: 'config', data: { set: true } }]);
   assert.deepEqual(store.getLockData()[1], b);

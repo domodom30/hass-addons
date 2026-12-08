@@ -1,6 +1,6 @@
 <template>
   <div>
-    <!-- Chargement : même disposition que la page (serrures, puis activité) -->
+
     <template v-if="!locksLoaded">
       <v-row>
         <v-col v-for="n in 3" :key="n" cols="12" sm="6" lg="4">
@@ -29,7 +29,7 @@
     </v-card>
 
     <template v-else>
-      <!-- Serrures : pleine largeur, toujours en premier (y compris sur mobile) -->
+
       <section>
         <div class="mb-4">
           <h2 class="text-subtitle-1 font-weight-bold">{{ $t('dashboard.yourLocks') }}</h2>
@@ -42,7 +42,7 @@
         </v-row>
       </section>
 
-      <!-- Activité récente : ligne dédiée, pleine largeur -->
+
       <section class="mt-8">
         <v-card>
           <div class="d-flex align-center justify-space-between ga-2 px-4 py-3">
@@ -81,7 +81,7 @@
             <div v-for="(row, i) in recentRows" :key="row.key">
               <v-divider v-if="i > 0" opacity="0.06" />
 
-              <!-- Ordinateur / tablette : colonnes -->
+
               <div v-if="mdAndUp" class="activity-grid align-center px-4 py-1">
                 <div class="d-flex align-center ga-3 min-w-0">
                   <v-avatar size="32" :color="row.color" variant="tonal" class="flex-shrink-0">
@@ -99,7 +99,7 @@
                 </div>
               </div>
 
-              <!-- Mobile : empilé -->
+
               <div v-else class="d-flex align-center ga-3 px-4 py-3">
                 <v-avatar size="32" :color="row.color" variant="tonal" class="flex-shrink-0">
                   <v-icon size="18" :icon="row.icon" />
@@ -180,8 +180,6 @@ export default {
           color: meta.color,
           label: op.recordTypeName || this.$t(meta.tagKey),
           lockName: op.lockName,
-          // Alias de l'identifiant uniquement : le code PIN brut (op.password) n'est
-          // jamais affiché sur le tableau de bord.
           credential: op.passwordName || "",
           relative: m.isValid() ? m.fromNow() : "—",
           date: m.isValid() ? m.format("DD/MM/YYYY HH:mm") : "",
@@ -201,7 +199,6 @@ export default {
     autoLoad(locks) {
       for (const lock of locks) {
         if (!this.$store.state.operations[lock.address]) {
-          // Dashboard : cache seul (reload=false), jamais de lecture BLE par serrure au démarrage.
           this.$store.dispatch("readOperations", { address: lock.address, reload: false })
         }
       }

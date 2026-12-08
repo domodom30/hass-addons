@@ -43,9 +43,6 @@ class Lock {
    * @returns {number|undefined}
    */
   static _resolveAutoLockTime(lockObject, address) {
-    // Cache-only: fromTTLock runs on every status broadcast and must NEVER touch the BLE
-    // bus (see fromTTLock). The cache is populated by the mutex-guarded calibrate flow
-    // (manager._tryCalibrateTime). undefined => not yet known.
     return manager.getCachedAutoLock(address);
   }
 
@@ -55,11 +52,6 @@ class Lock {
    * @returns {boolean|undefined}
    */
   static _resolveAudio(lockObject, address) {
-    // Cache-only: fromTTLock runs on every status broadcast and must NEVER touch the BLE
-    // bus (see fromTTLock). Issuing getLockSound() here fired an un-serialized
-    // audioManageCommand outside the global radio mutex, racing with macro_adminLogin and
-    // causing "No response to checkAdmin" / "No response to get audioManage". The cache is
-    // populated by the mutex-guarded flows (manager.getAudio / setAudio). undefined => not yet known.
     return manager.getCachedAudio(address);
   }
 
@@ -124,8 +116,6 @@ class Lock {
     const lock = new Lock();
 
     lock.address = lockObject.getAddress();
-    // The BLE name (GATT 2a00) is only available while connected. Persist it so the
-    // offline path (fromStoreEntry) keeps showing the real name instead of the MAC.
     const bleName = cleanBleString(lockObject.getName());
     if (bleName) store.setLockName(lock.address, bleName);
     lock.name = store.getLockAlias(lock.address) || bleName || store.getLockName(lock.address) || lock.address;
@@ -134,15 +124,8 @@ class Lock {
     lock.rssi = lockObject.getRssi();
     lock.battery = lockObject.getBattery();
 
-    // Cached field, never getLockStatus(): that accessor fires a real BLE command whenever
-    // statusUnverified is set (i.e. right after a door-sensor relock — exactly when this
-    // broadcast runs), which collided with the manager's own status read on the same GATT
-    // session ("Command already in progress"). Nothing is lost: fromTTLock runs downstream
-    // of the events that already refreshed the status.
     lock.locked = lockObject.lockedStatus;
 
-    // STRICTLY non-BLE from here on: this method runs on every status broadcast and must
-    // NEVER touch the BLE bus, otherwise it races with user ops (=> "Command already in progress").
     lock.autoLockTime = Lock._resolveAutoLockTime(lockObject, lock.address);
     lock.audio = Lock._resolveAudio(lockObject, lock.address);
 

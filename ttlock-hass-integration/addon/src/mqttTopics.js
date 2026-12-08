@@ -212,7 +212,7 @@ export function isNewerOperation(entry, threshold) {
 function operateDateToIso(compact) {
   if (compact == null) return null;
   const digits = String(compact).replace(/\D/g, '');
-  if (digits.length < 12) return null; // need at least YYYYMMDDHHmm
+  if (digits.length < 12) return null;
   const d = digits.padEnd(14, '0');
   const y = +d.slice(0, 4);
   const mo = +d.slice(4, 6);
@@ -223,7 +223,7 @@ function operateDateToIso(compact) {
   const dt = new Date(y, mo - 1, da, h, mi, s);
   if (isNaN(dt.getTime())) return null;
   const pad = (n) => String(n).padStart(2, '0');
-  const offMin = -dt.getTimezoneOffset(); // minutes east of UTC (DST-aware for this date)
+  const offMin = -dt.getTimezoneOffset();
   const sign = offMin >= 0 ? '+' : '-';
   const abs = Math.abs(offMin);
   const offset = `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
@@ -243,16 +243,10 @@ export function buildLastOperationPayload(op) {
   return {
     event: op.recordTypeName ?? null,
     category: op.recordTypeCategory ?? null,
-    // Jamais `op.password` en repli : pour un code clavier c'est le code PIN lui-même
-    // (_enrichOperation ne nomme que cartes IC et empreintes), et pour une carte sans alias
-    // son numéro — les deux finiraient en clair dans MQTT (retained) et l'historique HA.
     by: op.passwordName || null,
     record_type: op.recordType ?? null,
     record_number: op.recordNumber ?? null,
     timestamp: operateDateToIso(op.operateDate),
-    // Battery level *at the moment of the operation* — historical, not the current
-    // battery. Named distinctly so it is never confused with the live battery sensor
-    // (which reads the state topic).
     battery_at_event: op.electricQuantity ?? null
   };
 }

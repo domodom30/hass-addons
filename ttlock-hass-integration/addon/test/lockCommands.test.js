@@ -6,8 +6,6 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// manager.js n'est pas importable tel quel en test : le SDK charge le binding noble natif
-// au chargement. On substitue au SDK un module minimal exposant ce que manager.js importe.
 const sdkStub = `
   import { EventEmitter } from 'node:events';
   export class TTLockClient extends EventEmitter {}
@@ -26,8 +24,6 @@ const loader = `
 `;
 register('data:text/javascript,' + encodeURIComponent(loader));
 
-// Le store écrit par défaut dans /data (dossier de l'add-on) : la lecture du journal
-// testée ici le sauvegarde, il faut donc le rediriger vers un dossier jetable.
 const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ttlock-lockcmd-'));
 const { default: store } = await import('../src/store.js');
 store.setDataPath(dataDir);
@@ -105,7 +101,7 @@ test('lock/unlock se connecte sans lecture de données ni login admin', async ()
   assert.equal(await manager.unlockLock(lock.getAddress()), true);
 
   assert.deepEqual(executed, ['UNLOCK']);
-  assert.deepEqual(lock.connectCalls, [true]); // connect(skipDataRead = true)
+  assert.deepEqual(lock.connectCalls, [true]);
   assert.equal(lock.adminAuth, false);
   assert.equal(manager.isLockBusy(lock.getAddress()), false);
 });
@@ -117,17 +113,16 @@ test('la dernière intention gagne : UNLOCK → LOCK → UNLOCK finit déverroui
 
   const first = manager.unlockLock(address);
   const second = manager.lockLock(address);
-  const third = manager.unlockLock(address); // rejoint le premier UNLOCK en vol
+  const third = manager.unlockLock(address);
   const results = await Promise.all([first, second, third]);
 
   assert.equal(executed.at(-1), 'UNLOCK');
   assert.equal(lock.lockedStatus, UNLOCKED);
-  assert.deepEqual(executed, ['UNLOCK']); // le LOCK obsolète n'est jamais exécuté
+  assert.deepEqual(executed, ['UNLOCK']);
   assert.deepEqual(results, [true, false, true]);
 });
 
 test('une relance ne repasse pas derrière une commande opposée', async () => {
-  // UNLOCK échoue une fois puis réussirait ; un LOCK arrive pendant la première tentative.
   const { lock, executed } = makeLock('AA:00:00:00:00:03', { failFirst: 1 });
   const address = lock.getAddress();
   manager.pairedLocks.set(address, lock);
@@ -169,7 +164,7 @@ test('vérification d’état : un connect raté arme quand même le cooldown (p
   };
 
   await manager._handleStatusUnverified(lock);
-  await manager._handleStatusUnverified(lock); // publicité suivante, quelques secondes après
+  await manager._handleStatusUnverified(lock);
 
   assert.equal(lock.connectCalls.length, 1);
   assert.equal(lock._statusCheckFailCount, 1);
@@ -189,7 +184,6 @@ test('lecture du journal : l’état live est lu avant le journal, pendant que l
   lock.getOperationLog = async () => {
     calls.push('oplog');
     lock.adminAuth = true;
-    // La serrure coupe la liaison juste après la lecture du journal (cas observé).
     await lock.disconnect();
   };
   const emitted = [];
@@ -200,7 +194,6 @@ test('lecture du journal : l’état live est lu avant le journal, pendant que l
   assert.equal(await manager._processOperationLog(lock), true);
 
   assert.deepEqual(calls, ['status', 'oplog']);
-  // Journal inchangé : rien à pousser à l'UI.
   assert.deepEqual(emitted, ['lockUnlock']);
 });
 
@@ -228,8 +221,6 @@ test('une commande en file derrière une opération longue tente bien sa connexi
   const address = lock.getAddress();
   manager.pairedLocks.set(address, lock);
 
-  // Une autre opération tient la radio plus longtemps que l'échéance d'une commande (45 s) :
-  // on avance l'horloge pendant l'attente au lieu d'attendre réellement.
   const releaseOther = await manager._acquireMutex('AA:00:00:00:00:FF');
   const realNow = Date.now;
   let offset = 0;
@@ -252,7 +243,6 @@ test('un rafraîchissement manuel du journal est interrompu par une commande uti
   const { lock, executed } = makeLock('AA:00:00:00:00:08');
   const address = lock.getAddress();
   manager.pairedLocks.set(address, lock);
-  // Lecture complète « sans fin » : comme celle du SDK, elle ne s'arrête que si la session tombe.
   let fetchStopped = false;
   lock.getOperationLog = async () => {
     while (lock.isConnected()) await new Promise((r) => setTimeout(r, 10));
@@ -264,14 +254,13 @@ test('un rafraîchissement manuel du journal est interrompu par une commande uti
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(lock._manualOplogRunning, true);
 
-  // Borné : sans interruption, la commande attendrait indéfiniment derrière la lecture.
   let timer;
   const outcome = await Promise.race([
     manager.unlockLock(address),
     new Promise((r) => (timer = setTimeout(() => r('timeout'), 2000)))
   ]);
   clearTimeout(timer);
-  if (outcome === 'timeout') await lock.disconnect(); // débloque la lecture pour finir proprement
+  if (outcome === 'timeout') await lock.disconnect();
   assert.equal(outcome, true, 'la commande n’attend pas la fin de la lecture complète');
   assert.equal(fetchStopped, true);
   assert.deepEqual(await refresh, []);

@@ -54,11 +54,8 @@ export function shouldForceMonitorRecovery({
   silenceMs = MONITOR_SILENCE_MS,
   cooldownMs = MONITOR_RECOVERY_COOLDOWN_MS
 }) {
-  // Monitor déclaré inactif : le chemin de reprise normal s'en charge, rien à forcer.
   if (!monitoring) return false;
   if (lastRecoveryAt && now - lastRecoveryAt < cooldownMs) return false;
-  // Aucune serrure connue, ou aucune jamais vue : pas de signal attendu, donc le silence
-  // ne prouve rien.
   let sawTimestamp = false;
   let mostRecent = 0;
   for (const timestamp of lastSeen) {

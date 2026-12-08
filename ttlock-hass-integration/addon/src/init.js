@@ -76,15 +76,11 @@ export default async function init(options = {}) {
   /** @type {HomeAssistant|null} */
   let ha = null;
 
-  // Arrêt propre sur SIGTERM (stop / mise à jour par le Supervisor) : publier 'offline'
-  // et fermer MQTT, puis quitter avec 0 — sinon le process est tué (exit 143).
-  // Enregistré dès le début : un arrêt peut survenir pendant l'init.
   let shuttingDown = false;
   const shutdown = async (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`${signal} received, shutting down...`);
-    // Garde-fou : un broker qui ne répond pas ne doit pas bloquer jusqu'au SIGKILL.
     setTimeout(() => process.exit(0), 5000).unref();
     try {
       await ha?.disconnect();
@@ -96,14 +92,12 @@ export default async function init(options = {}) {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
 
-  // load saved data
   if (options.settingsPath) {
     store.setDataPath(options.settingsPath);
   }
   await store.loadData();
   await detectLanguage();
 
-  // initialize manager
   if (options.gateway === 'noble') {
     const g = normaliseNobleOptions(options);
     manager.setNobleGateway(g.host, g.port, g.key, g.user, g.pass);
@@ -113,7 +107,6 @@ export default async function init(options = {}) {
     const mqttPort = options.mqttPort || (useSSL ? 8883 : 1883);
     const haOptions = {
       mqttUrl: (useSSL ? 'mqtts://' : 'mqtt://') + options.mqttHost + ':' + mqttPort,
-      // undefined (not '') so mqtt.js connects anonymously when no auth is set
       mqttUser: options.mqttUser || undefined,
       mqttPass: options.mqttPass || undefined,
       discovery_prefix: options.discovery_prefix || undefined
@@ -124,14 +117,9 @@ export default async function init(options = {}) {
 
   await manager.init();
 
-  // create express app
   const app = express();
   const port = options.port ?? 55099;
 
-  // Because we use host networking we need to filter out
-  // all requests except those coming from the HA proxy.
-  // The same allow-list is applied to WebSocket upgrades in api(): the `ws` server
-  // handles them directly and never goes through this Express middleware.
   const localIP = options.localIP ?? DEFAULT_ALLOWED_IPS;
   app.use((req, res, next) => {
     if (isAllowedAddress(req.ip, localIP)) {
@@ -141,24 +129,17 @@ export default async function init(options = {}) {
     }
   });
 
-  // Supervisor watchdog (config.yaml `watchdog`): a 2xx proves the event loop still
-  // answers HTTP — a TCP check would pass even with a frozen loop, the kernel accepts the
-  // connection on its own. Deliberately independent of BLE/MQTT state: an absent adapter
-  // or broker must not trigger a restart loop.
   app.get('/health', (req, res) => {
     res.type('text/plain').send('ok');
   });
 
   app.use(express.json({ limit: '1mb' }));
 
-  // ── Alias import / export ──────────────────────────────────────────────────
-  // Export: télécharge aliasData.json
   app.get('/api/aliases', (req, res) => {
     res.setHeader('Content-Disposition', 'attachment; filename="aliasData.json"');
     res.json(store.getAliasData());
   });
 
-  // Import: remplace aliasData par le JSON envoyé en body
   app.post('/api/aliases', (req, res) => {
     const data = req.body;
     if (
@@ -174,7 +155,6 @@ export default async function init(options = {}) {
     store.importAliasData(data);
     res.json({ ok: true });
   });
-  // ──────────────────────────────────────────────────────────────────────────
 
   app.use('/frontend', express.static('frontend'));
 

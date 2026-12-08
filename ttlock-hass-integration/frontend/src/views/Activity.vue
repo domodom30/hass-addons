@@ -1,6 +1,5 @@
 <template>
   <v-card class="logs-card d-flex flex-column">
-    <!-- Header -->
     <div class="d-flex align-center ga-3 px-5 py-3">
       <v-tooltip :text="$t('common.back')" location="bottom">
         <template #activator="{ props }">
@@ -100,7 +99,6 @@
 
     <v-divider opacity="0.08" />
 
-    <!-- Journal des opérations : même structure que « Activité récente » (Home.vue) -->
     <template v-if="mdAndUp && lines.length > 0">
       <div
         class="activity-grid activity-head px-5 py-2 text-caption text-medium-emphasis text-uppercase font-weight-medium"
@@ -122,7 +120,6 @@
         <div v-for="(row, i) in lines" :key="row.key">
           <v-divider v-if="i > 0" opacity="0.06" />
 
-          <!-- Ordinateur / tablette : colonnes -->
           <div v-if="mdAndUp" class="activity-grid align-center px-5 py-1" :class="{ 'no-lock': address }">
             <div class="d-flex align-center ga-3 min-w-0">
               <v-avatar size="32" :color="row.color" variant="tonal" class="flex-shrink-0">
@@ -140,7 +137,6 @@
             </div>
           </div>
 
-          <!-- Mobile : empilé -->
           <div v-else class="d-flex align-center ga-3 px-4 py-3">
             <v-avatar size="32" :color="row.color" variant="tonal" class="flex-shrink-0">
               <v-icon size="18" :icon="row.icon" />
@@ -236,7 +232,6 @@ export default {
         }
       }
       return collected.sort((a, b) => {
-        // Plus récent en haut, comme « Activité récente » (Home.vue).
         if (a.operateDate > b.operateDate) return -1
         if (a.operateDate < b.operateDate) return 1
         if (a.recordNumber > b.recordNumber) return -1
@@ -274,7 +269,6 @@ export default {
     address() {
       this.init()
     },
-    // Accès direct à l'URL : les serrures peuvent arriver après le montage.
     pairedAddresses() {
       this.loadOperations()
     },
@@ -334,7 +328,6 @@ export default {
 
 <style scoped>
 .logs-card {
-  /* Pleine page : hauteur de la fenêtre moins barre du haut et marges */
   height: calc(100vh - 56px - 48px);
   min-height: 420px;
 }
