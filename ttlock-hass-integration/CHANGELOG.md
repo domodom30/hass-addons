@@ -1,6 +1,19 @@
 # Changelog
 
 
+## [3.1.11] — 2026-12-08
+
+### 🔧 Changed
+
+- **MQTT 5**: the add-on now connects to the broker with the MQTT 5 protocol,
+  which Home Assistant will require from 2027.1. Topics, entities, unique IDs,
+  discovery payloads, the Last Will and the configuration options are
+  unchanged. A broker that only speaks MQTT 3.1.1 is no longer supported (the
+  Mosquitto add-on supports MQTT 5).
+- **Comments removed from the add-on and frontend source code** (JSDoc and
+  tool directives are kept). No functional change.
+
+
 ## [3.1.10] — 2026-11-30
 
 ### 🎨 UI / UX

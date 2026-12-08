@@ -19,6 +19,5 @@ export function useTheme() {
     setTheme(isDark.value ? 'light' : 'dark');
   }
 
-  // Dans Home Assistant, le thème suit celui de HA : pas de bascule manuelle.
   return { isDark, currentTheme, setTheme, toggleTheme, followsHa: haThemeActive };
 }

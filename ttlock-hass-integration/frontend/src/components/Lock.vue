@@ -1,6 +1,6 @@
 <template>
   <v-card :loading="waiting" class="lock-card pa-0 d-flex flex-column h-100">
-    <!-- Header -->
+
     <div class="d-flex align-start pa-4 pb-3">
       <div class="flex-grow-1 overflow-hidden">
         <div class="text-subtitle-1 font-weight-bold text-truncate">
@@ -22,7 +22,7 @@
       </v-chip>
     </div>
 
-    <!-- Center: lock state -->
+
     <div
       class="lock-visual flex-grow-1 d-flex flex-column align-center justify-center px-4 py-4"
     >
@@ -31,7 +31,7 @@
           <v-icon :key="stateIcon" :icon="stateIcon" :color="stateColor" size="36" />
         </transition>
       </div>
-      <!-- Informations : libellé explicite pour chaque valeur -->
+
       <div v-if="stats.length" class="lock-stats w-100">
         <div
           v-for="stat in stats"
@@ -50,7 +50,7 @@
       </div>
     </div>
 
-    <!-- Footer actions -->
+
     <v-divider />
     <div class="d-flex align-center pa-3 ga-2">
       <v-btn
@@ -104,7 +104,7 @@
       >
 
       <template v-if="!canPair">
-        <!-- Menu contextuel -->
+
         <v-menu>
           <template #activator="{ props }">
             <v-btn
@@ -161,7 +161,7 @@
       </template>
     </div>
 
-    <!-- Dialogue de renommage -->
+
     <v-dialog v-model="renameDialog" max-width="420">
       <v-card>
         <v-card-title class="text-subtitle-1">{{
@@ -258,7 +258,6 @@ export default {
       if (this.lock.locked === 1) return "mdi-lock-open-variant";
       return "mdi-help-circle-outline";
     },
-    // Verrouillé = état sûr (vert), déverrouillé = attention (orange).
     stateColor() {
       if (this.canPair) return "secondary";
       if (this.lock.locked === 0) return "success";

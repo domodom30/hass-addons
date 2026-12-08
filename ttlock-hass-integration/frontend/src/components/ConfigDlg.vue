@@ -52,8 +52,6 @@ import { useTheme } from "@/composables/useTheme"
 
 export default {
   name: "ConfigDlg",
-  // Chargé à la demande : l'éditeur (chunk « json-editor ») ne pèse rien tant que le
-  // dialogue n'est pas ouvert.
   components: {
     JsonEditorVue: defineAsyncComponent(() => import("json-editor-vue")),
   },
@@ -66,8 +64,6 @@ export default {
     return {
       localShow: false,
       busy: false,
-      // Format svelte-jsoneditor ({ text } ou { json }) : reste cohérent quel que soit le
-      // mode (texte/arbre), contrairement au v-model qui bascule entre chaîne et objet.
       content: null,
       editorMode: "text",
       configValid: true,

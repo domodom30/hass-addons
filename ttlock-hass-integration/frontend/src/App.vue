@@ -7,7 +7,6 @@
         <router-view />
       </div>
 
-      <!-- Bouton d'ajout (assistant d'appairage) -->
       <v-btn
         class="add-fab"
         color="primary"
@@ -16,11 +15,9 @@
         @click="openWizard"
       >{{ $t('wizard.title') }}</v-btn>
 
-      <!-- Overlays (modèle page unique façon ESPHome) -->
       <ConfigDlg :show="overlay === 'config'" @cancel="clearOverlay" />
       <AddLockWizard />
 
-      <!-- Credentials overlay -->
       <v-dialog
         :model-value="overlay === 'credentials'"
         max-width="760"
@@ -60,7 +57,6 @@
         </v-card>
       </v-dialog>
 
-      <!-- Settings overlay -->
       <v-dialog
         :model-value="overlay === 'settings'"
         max-width="900"
@@ -169,12 +165,10 @@ export default {
   font-size: 0.75rem;
 }
 
-/* Calendriers : le défaut global VBtn (font-weight-medium) rendait les jours trop gras */
 .v-date-picker .v-btn {
   font-weight: 400 !important;
 }
 
-/* Soft scrollbar tuned for both themes */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {

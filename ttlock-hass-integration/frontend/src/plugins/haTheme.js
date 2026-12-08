@@ -1,22 +1,7 @@
-/*
- * Suit le thème Home Assistant actif quand l'interface est ouverte par Ingress.
- *
- * L'iframe Ingress est servie depuis la même origine que Home Assistant : on peut
- * donc lire les variables CSS du thème sur le document parent. On en tire :
- *   - un thème Vuetify « ha » (couleurs, mode clair/sombre) ;
- *   - des variables --haui-* (fond de page, verre des cartes, en-tête, dialogues)
- *     utilisées par la feuille de style injectée plus bas.
- * Le thème est réappliqué dès que Home Assistant change de thème ou de mode.
- * Hors de Home Assistant (dev, accès direct), rien ne change : thèmes light/dark.
- * Les couleurs de statut (accent, success, warning, error, info) ne sont pas
- * reprises de Home Assistant : elles restent celles de la palette de l'add-on,
- * en variante claire ou sombre selon le mode détecté.
- */
 import { ref } from "vue";
 
 export const haThemeActive = ref(false);
 
-// Couleurs Vuetify ← variables du thème HA (première valeur valide retenue).
 const COLOR_VARS = {
   background: ["--primary-background-color"],
   surface: ["--card-background-color", "--primary-background-color"],
@@ -31,7 +16,6 @@ const COLOR_VARS = {
   "outline-variant": ["--divider-color"],
 };
 
-// Variables copiées telles quelles (dégradés, images, ombres, flous compris).
 const STYLE_VARS = {
   "--haui-page": ["--lovelace-background", "--primary-background-color"],
   "--haui-card": ["--ha-card-background", "--card-background-color"],
@@ -82,7 +66,7 @@ html.ha-theme-sync .v-overlay__content > .v-card:not([class*="bg-"]) {
 function haRoot() {
   try {
     if (window.parent === window) return null;
-    const doc = window.parent.document; // lève une erreur si l'origine diffère
+    const doc = window.parent.document;
     return doc.querySelector("home-assistant") ? doc.documentElement : null;
   } catch {
     return null;
@@ -101,7 +85,7 @@ function toHex(value) {
     return ctx.fillStyle;
   };
   const a = probe("#010203");
-  if (a !== probe("#040506")) return null; // valeur refusée (dégradé, var() vide…)
+  if (a !== probe("#040506")) return null;
   if (a.startsWith("#")) return a.slice(0, 7);
   const m = a.match(/rgba?\(([^)]+)\)/);
   if (!m) return null;
@@ -189,7 +173,6 @@ export function startHaThemeSync(vuetify) {
     clearTimeout(timer);
     timer = setTimeout(refresh, 50);
   };
-  // Home Assistant pose les variables du thème sur <html> ; filet de sécurité toutes les 5 s.
   new MutationObserver(soon).observe(root, { attributes: true, attributeFilter: ["style", "class"] });
   window.parent.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", soon);
   setInterval(refresh, 5000);

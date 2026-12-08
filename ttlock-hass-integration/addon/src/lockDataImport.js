@@ -54,8 +54,6 @@ export function validateLockDataImport(data, current = []) {
       return { ok: false, error: `duplicate address ${entry.address}` };
     }
     seen.add(key);
-    // Serrure déjà connue : store.setLockData conserve ses identifiants si l'entrée importée
-    // est incomplète. Serrure nouvelle : rien ne pourrait les reconstituer, on refuse.
     if (!known.has(entry.address) && !isPairedEntry(entry)) {
       return {
         ok: false,

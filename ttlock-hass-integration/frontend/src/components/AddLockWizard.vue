@@ -6,7 +6,6 @@
     transition="dialog-bottom-transition"
   >
     <v-card>
-      <!-- Header -->
       <div class="d-flex align-center ga-3 px-5 py-4">
         <v-avatar size="36" color="primary" variant="tonal">
           <v-icon size="20">mdi-plus-network-outline</v-icon>
@@ -18,7 +17,6 @@
         <v-btn icon="mdi-close" variant="text" size="small" @click="close" />
       </div>
 
-      <!-- Stepper header -->
       <div class="d-flex align-center px-5 pb-3 ga-2">
         <div
           v-for="s in 3"
@@ -31,7 +29,6 @@
       <v-divider />
 
       <v-window :model-value="step" class="pa-5">
-        <!-- Step 1: Scan -->
         <v-window-item :value="1">
           <div class="text-center py-4">
             <v-avatar size="72" :color="isScanning ? 'primary' : 'surface-variant'" variant="tonal" class="mb-4">
@@ -58,7 +55,6 @@
           </div>
         </v-window-item>
 
-        <!-- Step 2: Select & pair -->
         <v-window-item :value="2">
           <h3 class="text-subtitle-1 font-weight-bold mb-1">{{ $t('wizard.selectTitle') }}</h3>
           <p class="text-body-2 text-medium-emphasis mb-3">{{ $t('wizard.selectHint') }}</p>
@@ -92,7 +88,6 @@
           </v-list>
         </v-window-item>
 
-        <!-- Step 3: Done -->
         <v-window-item :value="3">
           <div class="text-center py-6">
             <v-avatar size="72" color="success" variant="tonal" class="mb-4">

@@ -9,7 +9,7 @@
       <v-divider />
 
       <v-window v-model="tab">
-        <!-- PINs -->
+
         <v-window-item v-if="lock.hasPasscode" value="pins">
           <div class="d-flex align-center justify-space-between px-5 py-3">
             <div class="text-body-2 text-medium-emphasis">{{ $t('credentials.pins') }}</div>
@@ -64,7 +64,7 @@
           </v-table>
         </v-window-item>
 
-        <!-- Cards -->
+
         <v-window-item v-if="lock.hasCard" value="cards">
           <div class="d-flex align-center justify-space-between px-5 py-3">
             <div class="text-body-2 text-medium-emphasis">{{ $t('credentials.cards') }}</div>
@@ -120,7 +120,7 @@
           </v-table>
         </v-window-item>
 
-        <!-- Fingers -->
+
         <v-window-item v-if="lock.hasFinger" value="fingers">
           <div class="d-flex align-center justify-space-between px-5 py-3">
             <div class="text-body-2 text-medium-emphasis">{{ $t('credentials.fingers') }}</div>
