@@ -6,9 +6,6 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// ha.js importe le SDK (binding noble natif) et async-mqtt : tous deux substitués, ce
-// qui permet aussi d'observer chaque publication sans broker. Le client MQTT factice
-// est fourni par le test via globalThis.__fakeMqtt.
 const sdkStub = `
   import { EventEmitter } from 'node:events';
   export class TTLockClient extends EventEmitter {}
@@ -93,7 +90,7 @@ async function connectedHa(options = {}) {
   instances.push(ha);
   await ha.connect();
   const { client } = connections.at(-1);
-  client.published.length = 0; // ignorer la publication 'online' de la connexion
+  client.published.length = 0;
   return { ha, client };
 }
 
@@ -214,7 +211,7 @@ test('configureLock : purge les entités retirées (payload vide retained)', asy
 test('configureLock : sans effet hors connexion, idempotent tant que le nom ne change pas', async () => {
   const offline = new HomeAssistant({ mqttUrl: 'mqtt://broker:1883' });
   instances.push(offline);
-  await offline.configureLock(fakeLock()); // client absent : ne doit pas lever
+  await offline.configureLock(fakeLock());
 
   const { ha, client } = await connectedHa();
   await ha.configureLock(fakeLock());
@@ -232,14 +229,12 @@ test('updateLockState : état vérifié publié, état non vérifié jamais inve
   const { ha, client } = await connectedHa();
   const states = () => byTopic(client, `ttlock/${ID}`).map((p) => JSON.parse(p.payload));
 
-  // Jamais vérifié : pas de champ state, batterie -1 non publiée.
   await ha.updateLockState(fakeLock({ statusUnverified: true, lockedStatus: UNLOCKED, getBattery: () => -1 }));
   assert.deepEqual(states().at(-1), { rssi: -70 });
 
   await ha.updateLockState(fakeLock({ lockedStatus: LOCKED }));
   assert.deepEqual(states().at(-1), { rssi: -70, battery: 80, state: 'LOCK' });
 
-  // Non vérifié ensuite : on garde le dernier état VÉRIFIÉ, pas celui du cache.
   await ha.updateLockState(fakeLock({ statusUnverified: true, lockedStatus: UNLOCKED }));
   assert.equal(states().at(-1).state, 'LOCK');
 

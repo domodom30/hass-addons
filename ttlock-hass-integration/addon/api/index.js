@@ -7,7 +7,6 @@ import { validateLockDataImport } from '../src/lockDataImport.js';
 import Message from './Message.js';
 import WsApi from './WsApi.js';
 
-// ── validation helpers ────────────────────────────────────────────────────────
 
 /** TTLock date strings are exactly 12 digits: YYYYMMDDHHmm */
 function isValidTTLockDate(d) {
@@ -20,7 +19,6 @@ function isValidAutoLock(v) {
   return !Number.isNaN(n) && n >= 0;
 }
 
-// ── case handlers ────────────────────────────────────────────────────────────
 
 async function handlePair(wss, msg) {
   if (!msg.data?.address) return;
@@ -63,7 +61,6 @@ async function handlePasscode(api, ws, msg) {
   }
 
   const passcode = msg.data.passcode;
-  // Pas de JSON.stringify(passcode) : il contient les codes PIN en clair.
   console.log('passcode operation received:', {
     type: passcode.type,
     startDate: passcode.startDate,
@@ -74,7 +71,6 @@ async function handlePasscode(api, ws, msg) {
   const passCodeIsNew = passcode.passCode == null || passcode.passCode === '' || passcode.passCode == -1;
   const passCodeIsDelete = passcode.newPassCode == null || passcode.newPassCode === '' || passcode.newPassCode == -1;
 
-  // Each manager method now returns the updated passcodes array on success, or false on failure.
   let passcodes = false;
   let operationKind = null;
   if (passCodeIsNew) {
@@ -119,7 +115,6 @@ async function handlePasscode(api, ws, msg) {
     return;
   }
   if (passcodes === null) {
-    // delete succeeded but getPassCodes failed — re-fetch full credentials
     const credentials = await manager.getCredentials(address);
     if (!credentials) {
       api.sendError('PIN deleted but failed to refresh list', msg);
@@ -143,7 +138,6 @@ async function handleCard(api, ws, msg) {
 
   const card = msg.data.card;
   const address = msg.data.address;
-  // Each manager method now returns the updated cards array on success, or false on failure.
   let cards = false;
 
   if (card.cardNumber == -1) {
@@ -167,7 +161,6 @@ async function handleCard(api, ws, msg) {
     return;
   }
   if (cards === null) {
-    // delete succeeded but getICCards failed — re-fetch full credentials
     const credentials = await manager.getCredentials(address);
     if (!credentials) {
       api.sendError('Card deleted but failed to refresh list', msg);
@@ -189,7 +182,6 @@ async function handleFinger(api, ws, msg) {
 
   const finger = msg.data.finger;
   const address = msg.data.address;
-  // Each manager method now returns the updated fingers array on success, or false on failure.
   let fingers = false;
 
   if (finger.fpNumber == -1) {
@@ -213,7 +205,6 @@ async function handleFinger(api, ws, msg) {
     return;
   }
   if (fingers === null) {
-    // delete succeeded but getFingerprints failed — re-fetch full credentials
     const credentials = await manager.getCredentials(address);
     if (!credentials) {
       api.sendError('Fingerprint deleted but failed to refresh list', msg);
@@ -266,8 +257,6 @@ async function handleConfig(api, msg) {
     return;
   }
   if (!msg.data.set) return;
-  // Jamais le contenu dans les logs : il porte les clés des serrures, et le message d'une
-  // SyntaxError de JSON.parse en cite un extrait (Node ≥ 20).
   let lockData;
   try {
     lockData = JSON.parse(msg.data.set);
@@ -286,7 +275,7 @@ async function handleConfig(api, msg) {
     console.warn('Config import removes paired lock(s):', check.removed.join(', '));
   }
   try {
-    store.setLockData(lockData);
+    store.setLockData(lockData.map((entry) => store._reindexOperationLog(entry)));
     manager.updateClientLockDataFromStore();
     manager.startScan().catch((e) => console.error('startScan after config error:', e.message));
     api.sendConfigConfirm();
@@ -307,7 +296,7 @@ async function handleConfig(api, msg) {
 function mergeOperationsByRecord(cached, fresh) {
   const byRecord = new Map();
   for (const op of cached || []) if (op) byRecord.set(op.recordNumber, op);
-  for (const op of fresh || []) if (op) byRecord.set(op.recordNumber, op); // fresh overrides
+  for (const op of fresh || []) if (op) byRecord.set(op.recordNumber, op);
   return [...byRecord.values()].sort((a, b) => {
     if (b.operateDate !== a.operateDate) return (b.operateDate || 0) - (a.operateDate || 0);
     return (b.recordNumber || 0) - (a.recordNumber || 0);
@@ -317,16 +306,11 @@ function mergeOperationsByRecord(cached, fresh) {
 async function handleOperations(api, msg) {
   if (!msg.data?.address) return;
   const address = msg.data.address;
-  // reload absent (front compilé actuel) → on tente quand même le BLE pour
-  // préserver le bouton « rafraîchir ». reload === false (front futur) →
-  // cache seul. reload === true → cache puis BLE forcé.
   const reload = msg.data.reload;
 
   const cached = manager.getPersistedOperationLog(address);
 
   if (reload === false) {
-    // Vue ouverte : cache seul, pas de BLE. On répond TOUJOURS (même cache vide)
-    // pour débloquer le spinner côté frontend (setOperations met waitingOperations=false).
     api.sendOperationLog(address, cached);
     return;
   }
@@ -335,24 +319,18 @@ async function handleOperations(api, msg) {
 
   const fresh = await manager.getOperationLog(address, true);
   if (Array.isArray(fresh)) {
-    // Fusion cache ∪ BLE par recordNumber : une lecture BLE partielle (cache SDK
-    // incomplet / lecture interrompue) ne doit pas RÉDUIRE le journal déjà affiché.
     api.sendOperationLog(address, mergeOperationsByRecord(cached, fresh));
     return;
   }
-  // BLE échoué
   if (!cached.length) {
-    api.sendOperationLog(address, []); // débloque le spinner (setOperations)
+    api.sendOperationLog(address, []);
     api.sendError('Failed getting operation log', msg);
   }
-  // cache présent → silencieux (choix utilisateur)
 }
 
 async function handleRename(wss, msg) {
   if (!msg.data?.address || typeof msg.data.name !== 'string') return;
   const address = msg.data.address;
-  // Custom names are a local alias (the SDK cannot write a name to the lock).
-  // An empty name clears the alias and reverts to the BLE-advertised name.
   const name = msg.data.name.trim().slice(0, 64);
   if (name) {
     store.setLockAlias(address, name);
@@ -378,7 +356,6 @@ async function handleRebootEsp32(api) {
   api.sendEsp32Reboot(success);
 }
 
-// ── main message dispatcher ──────────────────────────────────────────────────
 
 async function onMessage(wss, api, ws, message) {
   const msg = new Message(message);
@@ -436,7 +413,6 @@ async function onMessage(wss, api, ws, message) {
   }
 }
 
-// ── export ───────────────────────────────────────────────────────────────────
 
 /**
  * @param {import('node:http').Server} server
@@ -444,9 +420,6 @@ async function onMessage(wss, api, ws, message) {
  * @param {readonly string[]} [options.allowedIPs] adresses autorisées (défaut : proxy Ingress + loopback)
  */
 export default async function initApi(server, options = {}) {
-  // verifyClient : le serveur `ws` traite l'upgrade HTTP lui-même, le filtre IP du
-  // middleware Express (init.js) ne s'applique donc pas ici. Sans ce hook, n'importe quel
-  // client du LAN pouvait piloter les serrures et lire lockData via ws://<hôte>:55099/api.
   const wss = new WebSocket.Server({
     server,
     path: '/api',
@@ -457,10 +430,6 @@ export default async function initApi(server, options = {}) {
     WsApi.sendStatus(wss);
   }
 
-  // Debounce per-lock status broadcasts: a burst of rapid events (lockUnlock +
-  // lockUpdated + battery) for the same lock collapses into a single broadcast
-  // after a 50 ms quiet window. fromTTLock() reads current state at fire time,
-  // so the broadcast always reflects the latest values.
   const _lockUpdateTimers = new Map();
   function sendLockStatusUpdate(lock) {
     const address = lock.getAddress?.() || '';
@@ -481,8 +450,6 @@ export default async function initApi(server, options = {}) {
   manager.on('lockLock', sendLockStatusUpdate);
   manager.on('lockUnlock', sendLockStatusUpdate);
   manager.on('lockUpdated', sendLockStatusUpdate);
-  // Fast state path (door-sensor relock): reaches MQTT via ha.js but had no UI listener,
-  // so the Vue frontend kept showing the pre-relock state until some other event fired.
   manager.on('lockStateUpdated', sendLockStatusUpdate);
   manager.on('scanStart', sendStatusUpdate);
   manager.on('scanStop', sendStatusUpdate);
@@ -492,7 +459,6 @@ export default async function initApi(server, options = {}) {
   wss.on('connection', (ws) => {
     const api = new WsApi(ws);
 
-    // ws ≥ 8 passe les messages texte en Buffer (plus de décodage automatique en chaîne).
     ws.on('message', async (message) => onMessage(wss, api, ws, message.toString('utf8')));
 
     async function sendLockCardScan(lock) {

@@ -4,6 +4,7 @@
 		"dockerfile": "Dockerfile"
 	},
 	"runArgs": [
+		"--name=ttlock-dev",
 		"--privileged",
 		"--network=host",
 		"-v",

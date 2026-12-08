@@ -1,6 +1,64 @@
 # Changelog
 
 
+## [3.1.5] — 2026-12-08
+
+### 🔧 Changed
+
+- **MQTT 5**: the add-on now connects to the broker with the MQTT 5 protocol,
+  which Home Assistant will require from 2027.1. Topics, entities, unique IDs,
+  discovery payloads, the Last Will and the configuration options are
+  unchanged. A broker that only speaks MQTT 3.1.1 is no longer supported (the
+  Mosquitto add-on supports MQTT 5).
+- **Comments removed from the add-on and frontend source code** (JSDoc and
+  tool directives are kept). No functional change.
+
+
+## [3.1.4] — 2026-10-07
+
+### 🎨 UI / UX
+
+- **Activity log is now a dedicated page** instead of a modal dialog: "View
+  all" in the recent activity, the top bar menu and a lock's menu open
+  `#/activity` (all locks) or `#/activity/<address>` (one lock), with a back
+  button to the dashboard.
+- **Activity log laid out like the recent activity**: event, lock, credential
+  and date columns (stacked on mobile), newest first. The lock column is hidden
+  on a single lock's log; the auto-scroll switch is gone.
+- **Date filters show the date as DD/MM/YYYY** instead of the raw date object.
+- **Compact date pickers**: no large header, normal-weight day numbers (they
+  inherited the bold button style), applied to every date picker of the app.
+- **Lighter separators** in the recent activity and the activity log, and the
+  "When" column header is now "Date".
+- **No more hover effect on the lock cards** (lift, coloured border, shadow).
+- **JSON editor for "Edit configuration"**: syntax highlighting, folding,
+  error markers and a tree view instead of a plain text area. Loaded only when
+  the dialog is opened, follows the light/dark theme.
+
+### 🐛 Fixed
+
+- **No more `null` in the configuration editor's `operationLog`**: the editor
+  received the in-memory journal (indexed by record number, one `null` per
+  unread record) instead of the compact one written to `lockData.json`.
+  Saving from the editor re-indexes the journal like a restart does.
+- **Lock name padded with `\u0000`** (`"R6_b89c5f\u0000\u0000…"`) in
+  `lockData.json` (`deviceCache`), `deviceInfoData.json`, the interface and the
+  MQTT device name: the name read from the lock is a fixed-size field padded
+  with NUL bytes. They are now stripped, and existing files are cleaned on the
+  next save.
+
+
+## [3.1.3] — 2026-10-06
+
+### 🐛 Fixed
+
+- **Relative times shown in English** ("3 hours ago") in the recent activity
+  even with the interface in French: the French date locale was registered on
+  a second copy of the date library bundled by the frontend build, so the
+  language switch had no effect. Dates now follow the interface language
+  ("il y a 3 heures").
+
+
 ## [3.1.2] — 2026-10-06
 
 ### 🐛 Fixed

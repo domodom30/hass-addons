@@ -1,7 +1,7 @@
 <template>
   <v-app-bar color="surface" flat density="default" border="b-thin" height="56">
     <div class="d-flex align-center gap-3 px-3">
-      <!-- Logo cliquable -->
+
       <router-link
         to="/"
         class="text-decoration-none d-flex align-center home-link"
@@ -9,7 +9,7 @@
         <v-icon size="26" color="primary"> mdi-lock </v-icon>
       </router-link>
 
-      <!-- Titre + version non cliquables -->
+
       <div class="d-flex flex-column">
         <span class="text-body-1 font-weight-bold">
           {{ modeTitle }}
@@ -37,12 +37,12 @@
 
     <v-spacer />
 
-    <!-- CENTRE : badges statut serrures -->
+
     <div
       v-if="totalLocks > 0 && !smAndDown"
       class="badges-group d-flex align-center ga-3 px-3 py-1"
     >
-      <!-- Total serrures -->
+
       <v-tooltip :text="$t('dashboard.totalLocks')" location="bottom">
         <template #activator="{ props }">
           <div
@@ -57,7 +57,7 @@
 
       <v-divider vertical />
 
-      <!-- Connectées -->
+
       <v-tooltip
         :text="`${connectedLocks}/${totalLocks} ${$t('dashboard.connected').toLowerCase()}`"
         location="bottom"
@@ -77,7 +77,7 @@
         </template>
       </v-tooltip>
 
-      <!-- Batterie faible (uniquement si > 0) -->
+
       <template v-if="lowBattery > 0">
         <v-divider vertical />
         <v-tooltip
@@ -103,10 +103,10 @@
 
     <v-spacer />
 
-    <!-- DROITE : boutons d'action -->
+
     <template #append>
       <div class="d-flex align-center ga-1 pr-2">
-        <!-- Indicateur de statut démarrage -->
+
         <v-tooltip
           v-if="startupStatus !== 0"
           :text="startupStatusTxt"
@@ -133,7 +133,7 @@
           </template>
         </v-tooltip>
 
-        <!-- Menu statut gateway -->
+
         <v-menu v-if="showGatewayChip" location="bottom end">
           <template #activator="{ props: menuProps }">
             <v-tooltip :text="gatewayStatusTxt" location="bottom">
@@ -203,7 +203,7 @@
           </v-list>
         </v-menu>
 
-        <!-- Toggle thème -->
+
         <v-tooltip :text="$t('theme.toggle')" location="bottom">
           <template #activator="{ props }">
             <v-btn
@@ -216,7 +216,7 @@
           </template>
         </v-tooltip>
 
-        <!-- Menu overflow (activité globale, configuration, alias) -->
+
         <v-menu location="bottom end">
           <template #activator="{ props }">
             <v-btn
@@ -423,7 +423,7 @@ export default {
       this.$store.commit("setOverlay", { overlay: "config" });
     },
     openGlobalActivity() {
-      this.$store.commit("setOverlay", { overlay: "logs", address: null });
+      this.$router.push({ name: "Activity" });
     },
 
     /** Construit l'URL de base de l'API (fonctionne en HA ingress et en dev Vite). */
@@ -452,7 +452,6 @@ export default {
 
     async importAliases(event) {
       const file = event.target.files[0];
-      // Réinitialiser l'input pour permettre de re-sélectionner le même fichier
       event.target.value = "";
       if (!file) return;
 
@@ -511,7 +510,7 @@ export default {
 </script>
 
 <style scoped>
-/* Lien logo → accueil */
+
 .home-link {
   color: inherit;
   transition: opacity 0.15s ease;
@@ -546,14 +545,14 @@ export default {
   opacity: 1;
 }
 
-/* Groupe de badges centré */
+
 .badges-group {
   background: rgba(var(--v-theme-on-surface), 0.06);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
   border-radius: 10px;
 }
 
-/* Chaque badge individuel */
+
 .badge-item {
   cursor: default;
   border-radius: 6px;

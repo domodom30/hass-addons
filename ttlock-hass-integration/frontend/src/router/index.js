@@ -1,15 +1,18 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import Home from '../views/Home.vue'
+import Activity from '../views/Activity.vue'
 
-// Interface single-page façon ESPHome Builder : tout (réglages, identifiants,
-// journaux, ajout) se fait via des overlays ouverts depuis le dashboard.
 const routes = [
   {
     path: '/',
     name: 'Home',
     component: Home
   },
-  // Toute ancienne URL profonde retombe sur le dashboard.
+  {
+    path: '/activity/:address?',
+    name: 'Activity',
+    component: Activity
+  },
   {
     path: '/:pathMatch(.*)*',
     redirect: '/'

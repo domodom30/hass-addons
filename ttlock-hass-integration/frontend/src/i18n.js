@@ -1,6 +1,6 @@
 import { createI18n as _createI18n } from 'vue-i18n'
 import moment from 'moment'
-import 'moment/locale/fr'
+import 'moment/dist/locale/fr'
 import en from './locales/en.json'
 import fr from './locales/fr.json'
 

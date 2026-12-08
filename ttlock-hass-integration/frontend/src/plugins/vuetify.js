@@ -14,7 +14,6 @@ function resolveInitialTheme() {
       return savedTheme;
     }
   } catch {
-    // localStorage inaccessible
   }
 
   return globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches
@@ -35,16 +34,16 @@ const lightTheme = {
     "on-surface": "#202124",
     "on-surface-variant": "#666A70",
 
-    primary: "#00A9E0",
-    accent: "#00B7F2",
+    primary: "#1084FE",
+    accent: "#9159FE",
 
-    secondary: "#6E737A",
+    secondary: "#777777",
     "secondary-darken-1": "#4E5359",
 
-    success: "#30D158",
-    warning: "#FF9F0A",
-    error: "#e62b0fff",
-    info: "#64D2FF",
+    success: "#05A95F",
+    warning: "#D77F02",
+    error: "#FF263C",
+    info: "#00A894",
 
     outline: "#D5DADF",
     "outline-variant": "#E7EBEF",
@@ -72,16 +71,16 @@ const darkTheme = {
     "on-surface": "#F2F2F2",
     "on-surface-variant": "#B8B8B8",
 
-    primary: "#00A9E0",
-    accent: "#00B7F2",
+    primary: "#1084FE",
+    accent: "#9A6DFE",
 
-    secondary: "#8D8D8D",
+    secondary: "#838383",
     "secondary-darken-1": "#727272",
 
-    success: "#30D158",
-    warning: "#FF9F0A",
-    error: "#e62c0fff",
-    info: "#64D2FF",
+    success: "#00C972",
+    warning: "#FF9800",
+    error: "#FF263C",
+    info: "#01BCA6",
 
     outline: "#353535",
     "outline-variant": "#2B2B2B",
@@ -196,6 +195,10 @@ export default createVuetify({
     },
     VDialog: {
       scrollable: true,
+    },
+    VDatePicker: {
+      hideHeader: true,
+      controlHeight: 48,
     },
   },
 });

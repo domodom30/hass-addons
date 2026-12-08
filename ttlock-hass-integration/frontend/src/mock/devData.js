@@ -1,12 +1,3 @@
-// Données fictives pour le développement de l'UI sans backend.
-//
-// Activées uniquement quand `import.meta.env.DEV && import.meta.env.VITE_MOCK`
-// (voir l'action `init` de src/store/index.js). Le bloc appelant — et donc cet
-// import dynamique — est éliminé du bundle de production par tree-shaking.
-//
-// Injecté via les mutations existantes du store (`setLocks`, `setOperations`) :
-// aucune mutation dédiée. Si le vrai backend se connecte ensuite, son message
-// `status` appelle `setLocks` et remplace ces serrures fictives.
 
 import moment from "moment";
 
@@ -18,7 +9,7 @@ export const mockLocks = [
     address: ADDR_ENTRANCE,
     name: "Porte d'entrée",
     paired: true,
-    locked: 0, // verrouillée
+    locked: 0,
     battery: 87,
     rssi: -62,
     hasAutoLock: true,
@@ -30,32 +21,28 @@ export const mockLocks = [
     address: ADDR_GARAGE,
     name: "Garage",
     paired: true,
-    locked: 1, // déverrouillée
-    battery: 18, // faible → chip error + auto-load des opérations
+    locked: 1,
+    battery: 18,
     rssi: -82,
     hasAutoLock: true,
-    autoLockTime: 0, // auto-lock désactivé
+    autoLockTime: 0,
     hasAudio: true,
     audio: false,
   },
   {
     address: "AA:BB:CC:DD:EE:03",
     name: "Serrure détectée",
-    paired: false, // teste l'état « appairer » (pas de logs)
+    paired: false,
     locked: -1,
     battery: -1,
     rssi: -74,
   },
 ];
 
-// Construit un horodatage `YYYYMMDDHHmmss` situé `minutesAgo` minutes avant maintenant.
 function ago(minutesAgo) {
   return moment().subtract(minutesAgo, "minutes").format("YYYYMMDDHHmmss");
 }
 
-// Fabrique un jeu d'opérations couvrant tous les `recordTypeCategory` consommés
-// par LockLogsDialog.lines et Home.recentActions, y compris un type inconnu
-// (→ rendu « other ») et des entrées avec credential.
 function buildOperations(startRecord) {
   let n = startRecord;
   return [

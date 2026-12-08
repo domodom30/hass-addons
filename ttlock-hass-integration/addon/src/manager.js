@@ -49,7 +49,6 @@ function withTimeout(promise, ms, label) {
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error('BLE timeout (' + label + ')')), ms);
   });
-  // Timer toujours libéré : chaque commande en laissait un vivant 15 à 28 s.
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
@@ -209,9 +208,6 @@ class Manager extends EventEmitter {
   async init() {
     if (this.client === undefined) {
       try {
-        // largeMtu: use the negotiated ATT MTU for BLE writes instead of fixed 20-byte chunks.
-        // No effect under noble-websocket (gateway) transport; auto-downgrades permanently to
-        // 20 bytes on the first failed write, so this is a safe opportunistic speed-up.
         let clientOptions = { largeMtu: true };
 
         if (this.gateway == 'noble') {
@@ -229,7 +225,6 @@ class Manager extends EventEmitter {
         this.updateClientLockDataFromStore();
 
         this.client.on('ready', () => {
-          // Update startupStatus in case prepareBTService() timed out before BLE was ready
           if (this.startupStatus !== 0) {
             console.log('BLE adapter ready (delayed)');
             this.startupStatus = 0;
@@ -240,11 +235,6 @@ class Manager extends EventEmitter {
         this.client.on('foundLock', this._onFoundLock.bind(this));
         this.client.on('scanStart', this._onScanStarted.bind(this));
         this.client.on('scanStop', this._onScanStopped.bind(this));
-        // Transition guard: the BLE scanner can emit scanStart/scanStop more
-        // than once per monitoring session (slow/flaky adapter bring-up), and
-        // TTLockClient.onScanStart has no false→true guard. startMonitor() is
-        // idempotent so this is purely cosmetic — collapse duplicates so the
-        // log reflects real monitor state transitions only.
         this.client.on('monitorStart', () => {
           if (this._monitorActiveLogged) return;
           this._monitorActiveLogged = true;
@@ -337,7 +327,6 @@ class Manager extends EventEmitter {
    */
   async rebootEsp32() {
     if (this.gateway !== 'noble') return false;
-    // Deduplicate: if a reboot is already in progress, don't send a second request.
     if (this._esp32RebootPending) return true;
     return new Promise((resolve) => {
       const auth = Buffer.from(`${this.gateway_user}:${this.gateway_pass}`).toString('base64');
@@ -350,18 +339,12 @@ class Manager extends EventEmitter {
         headers: { 'Authorization': `Basic ${auth}` },
         timeout: 10000
       };
-      // One-shot settler so the timeout→destroy path cannot trigger a false
-      // _esp32RebootPending=true via the ECONNRESET that req.destroy() may emit.
       let settled = false;
       const settle = (success) => {
         if (settled) return;
         settled = true;
         if (success) {
           this._esp32RebootPending = true;
-          // The noble WS TCP connection will hang indefinitely after the ESP32
-          // reboots (no application-level ping on the noble protocol). Force a
-          // reconnect cycle after a short delay so the watchdog properly fires
-          // the close→open events that drive _setGatewayStatus and the UI notice.
           setTimeout(() => {
             const ws = this.client?.bleService?.scanner?.noble?._bindings?.ws;
             if (ws && typeof ws.reconnect === 'function') {
@@ -379,8 +362,6 @@ class Manager extends EventEmitter {
       });
       req.on('timeout', () => { req.destroy(); settle(false); });
       req.on('error', (err) => {
-        // ECONNRESET is expected: the ESP32 closes the TCP connection while
-        // rebooting, before Node.js can finish reading the response.
         if (err.code === 'ECONNRESET') {
           console.log('[Gateway] rebootEsp32: connexion fermée par l\'ESP32 (reboot en cours)');
           settle(true);
@@ -422,7 +403,6 @@ class Manager extends EventEmitter {
    */
   _attachGatewayWatchdog() {
     if (this._gatewayWatchdogAttached) return;
-    // TTLockClient → BluetoothLeService → NobleScannerWebsocket → Noble → binding → RWS
     const ws = this.client?.bleService?.scanner?.noble?._bindings?.ws;
     if (!ws || typeof ws.addEventListener !== 'function') {
       console.warn('[Gateway] Impossible d\'observer le socket du SDK (structure interne inattendue) — état du lien indisponible.');
@@ -431,15 +411,11 @@ class Manager extends EventEmitter {
     }
     this._gatewayWatchdogAttached = true;
 
-    // Reduce reconnect delay for LAN gateways: default RWS minReconnectionDelay
-    // is 1000 ms which is excessive on a local network. Feature-detected to
-    // survive RWS internal shape changes without crashing.
     if (ws._options && typeof ws._options === 'object') {
       ws._options.minReconnectionDelay = 300;
       ws._options.connectionTimeout = 2000;
     }
 
-    // RWS readyState: 0 CONNECTING, 1 OPEN, 2 CLOSING, 3 CLOSED
     this._setGatewayStatus(ws.readyState === 1 ? 'connected' : 'connecting');
     if (ws.readyState === 1) this._gatewayEverConnected = true;
 
@@ -447,9 +423,6 @@ class Manager extends EventEmitter {
       const reconnect = this._gatewayEverConnected;
       this._gatewayEverConnected = true;
       this._setGatewayStatus('connected');
-      // The SDK does NOT re-issue the scan command after a reconnect (it only
-      // flushes its command buffer), and the freshly-rebooted gateway is not
-      // scanning — so monitoring is dead until we restart it ourselves.
       if (reconnect) this._scheduleGatewayRecovery();
     });
     const onDown = () => {
@@ -656,14 +629,6 @@ class Manager extends EventEmitter {
   async _ensureMonitoring(force = false) {
     if (this.gateway === 'noble' && this.gatewayStatus !== 'connected') return;
     if (this._ensuringMonitor) return;
-    // BLE path busy — the active flow (scan / lock op / queued connect / newEvents background read)
-    // restarts the monitor itself when it finishes.
-    // _bleMutex.size > 0 : _handleNewEventsUpdate holds the mutex during connect(true) +
-    // getOperationLog(). startMonitor() here would trigger a Noble HCI scan-enable while a
-    // BLE connection is open, which on many adapters interrupts the connection and causes
-    // onDisconnected → adminAuth=false → _processOperationLog returns false → échec #1 loop.
-    // connectQueue n'est plus une garde : une serrure en attente de retry (back-off jusqu'à
-    // 5 min) laissait sinon le monitor arrêté pendant tout ce temps, pour toutes les serrures.
     if (this.scanning || this.waitingForConnect.size > 0 || this._bleMutex.size > 0) return;
     if (!force && this.client?.isMonitoring?.()) return;
 
@@ -676,13 +641,10 @@ class Manager extends EventEmitter {
         } catch (error) {
           console.debug('[Gateway] stopMonitor (best-effort) a échoué:', error.message);
         }
-        // stopMonitor clears `monitoring` asynchronously via the scanStop event.
         let wait = 20;
         while (this.client.monitoring === true && !this.client.isMonitoring() && wait-- > 0) {
           await sleep(100);
         }
-        // Wedged-flag escape hatch: stopMonitor no-op'd but `monitoring` is
-        // still true while the scanner is not actually scanning.
         if (typeof this.client.monitoring === 'boolean' && !this.client.isMonitoring()) {
           this.client.monitoring = false;
           if (typeof this.client.scanning === 'boolean') this.client.scanning = false;
@@ -754,10 +716,6 @@ class Manager extends EventEmitter {
   async initLock(address) {
     const lock = this.newLocks.get(address);
     if (lock === undefined) return false;
-    // needsAdmin=false: a new/unpaired lock has no admin credentials yet. Running
-    // macro_adminLogin (checkAdmin) before init fails with "No response to checkAdmin"
-    // / NO_PERMISSION and burns all connect attempts before initLock() ever runs.
-    // The SDK establishes admin credentials as part of initLock()'s own handshake.
     if (!(await this._connectLock(lock, false))) return false;
     try {
       const res = await withTimeout(lock.initLock(), 40000, 'initLock ' + address);
@@ -766,7 +724,6 @@ class Manager extends EventEmitter {
         this.newLocks.delete(lock.getAddress());
         this._bindLockEvents(lock);
         this._saveLockFeatures(lock);
-        // Persist deviceInfo (firmware, model, etc.) — getLockData() from the SDK doesn't include it
         if (lock.deviceInfo) {
           store.setDeviceInfo(lock.getAddress(), lock.deviceInfo);
         }
@@ -841,9 +798,6 @@ class Manager extends EventEmitter {
     let holdingRadio = false;
     let deadline;
     try {
-      // Radio d'abord, échéance ensuite : comptée avant l'attente, l'échéance pouvait être
-      // épuisée par une opération longue devant (rafraîchissement du journal) et la commande
-      // abandonnait sans avoir tenté une seule connexion.
       await this._acquireUserRadio(address);
       holdingRadio = true;
       deadline = Date.now() + COMMAND_DEADLINE_MS;
@@ -898,8 +852,6 @@ class Manager extends EventEmitter {
       const op = target === 'LOCK' ? lock.lock() : lock.unlock();
       const res = await withTimeout(op, 15000, target.toLowerCase() + ' ' + address);
       console.log(`${target} result for`, address, ':', res);
-      // The SDK swallows transient command errors (CRC, bad response) and returns false:
-      // a soft failure, the caller reconnects and retries.
       return res === true;
     } catch (error) {
       console.error(`${target} attempt ${attempt} error:`, error.message);
@@ -925,7 +877,7 @@ class Manager extends EventEmitter {
       this._autoLockCheckTimers.delete(address);
       if (lock.lockedStatus !== LockedStatus.UNLOCKED) return;
       lock.statusUnverified = true;
-      lock._lastStatusCheckFetch = 0; // passer outre le cooldown : vérification attendue
+      lock._lastStatusCheckFetch = 0;
       this._handleStatusUnverified(lock).catch((e) =>
         console.error('_handleStatusUnverified (auto-lock) error:', e.message)
       );
@@ -948,8 +900,6 @@ class Manager extends EventEmitter {
       if (res !== false) this._cachedAutoLock.set(address, value);
       this.emit('lockUpdated', lock);
       if (lock.isConnected()) await lock.disconnect().catch(() => {});
-      // The SDK swallows transient errors and returns false. Treat that as a soft-failure
-      // so the parent loop reconnects and retries.
       if (res === false) return { done: false };
       return { done: true, res };
     } catch (error) {
@@ -986,9 +936,6 @@ class Manager extends EventEmitter {
   }
 
   async getCredentials(address) {
-    // Coalesce concurrent requests: if a fetch is already in progress for this
-    // address (e.g. user clicked twice, or frontend retried), return the same
-    // promise instead of starting a competing BLE session that saturates the radio.
     if (this._pendingCredentials.has(address)) {
       console.log('getCredentials already in progress for', address, '— reusing pending request');
       return this._pendingCredentials.get(address);
@@ -1010,17 +957,12 @@ class Manager extends EventEmitter {
 
     const MAX_READ_ATTEMPTS = 3;
 
-    // Acquire the BLE mutex ONCE for all retry attempts.
-    // Releasing and re-acquiring between retries causes _releaseConnect to restart
-    // the monitor, which then must be stopped again before reconnecting — this
-    // BLE scan cycle adds 3-5s of latency and makes the retry unreliable.
     if (!(await this._connectLock(lock))) {
       return false;
     }
 
     try {
       for (let readAttempt = 1; readAttempt <= MAX_READ_ATTEMPTS; readAttempt++) {
-        // On retry: disconnect, reset adminAuth, wait, reconnect (mutex already held)
         if (readAttempt > 1) {
           console.warn(`getCredentials: retrying reads (attempt ${readAttempt}/${MAX_READ_ATTEMPTS})`);
           if (lock.adminAuth !== undefined) lock.adminAuth = false;
@@ -1074,13 +1016,9 @@ class Manager extends EventEmitter {
 
         const allFailed = (lock.hasPassCode() ? passcodes === false : false) || (lock.hasICCard() ? cardsRaw === false : false) || (lock.hasFingerprint() ? fingersRaw === false : false);
 
-        // Succès (même partiel) : on renvoie l'objet. Pour une serrure sans aucune
-        // capacité, allFailed vaut false → on renvoie {false,false,false}, résultat légitime.
         if (!allFailed) {
           return { passcodes, cards, fingers };
         }
-        // Toutes les lectures ont échoué : après le dernier essai, on renvoie false pour
-        // que handleCredentials émette une vraie erreur au lieu d'afficher un panneau vide.
         if (readAttempt >= MAX_READ_ATTEMPTS) {
           return false;
         }
@@ -1089,7 +1027,6 @@ class Manager extends EventEmitter {
       }
       return false;
     } finally {
-      // Single release covers all retry attempts — monitor restarts once here
       this._releaseConnect(address);
     }
   }
@@ -1099,8 +1036,6 @@ class Manager extends EventEmitter {
     if (!lock?.hasPassCode()) return false;
     if (!(await this._connectLock(lock))) return false;
     try {
-      // Jamais la valeur du code PIN dans les logs (journaux Supervisor souvent partagés) :
-      // seule sa longueur est utile au diagnostic.
       console.log('[diag] addPasscode params', {
         type,
         startDate,
@@ -1128,8 +1063,6 @@ class Manager extends EventEmitter {
         return false;
       }
 
-      // Give the firmware time to persist the new passcode before reading back.
-      // Without this delay getPassCodes returns an empty list immediately after the write.
       await sleep(1500);
 
       for (let readAttempt = 1; readAttempt <= 3; readAttempt++) {
@@ -1154,7 +1087,6 @@ class Manager extends EventEmitter {
         try {
           const passcodes = await withTimeout(lock.getPassCodes(), 15000, 'getPassCodes after add ' + address);
           console.log('[diag] getPassCodes after add:', Array.isArray(passcodes) ? passcodes.length : passcodes);
-          // Firmware index not ready yet — wait and retry rather than sending empty list to UI
           if (Array.isArray(passcodes) && passcodes.length === 0 && readAttempt < 3) {
             console.warn(`addPasscode: getPassCodes returned empty (attempt ${readAttempt}/3) — retrying`);
             await sleep(2000);
@@ -1242,7 +1174,6 @@ class Manager extends EventEmitter {
             console.warn('deletePasscode: getPassCodes failed — retrying');
             continue;
           }
-          // delete ok but couldn't refresh list — caller will re-fetch
           return null;
         }
         return passcodes;
@@ -1436,8 +1367,6 @@ class Manager extends EventEmitter {
       if (res !== false) this._cachedAudio.set(address, audio);
       this.emit('lockUpdated', lock);
       if (lock.isConnected()) await lock.disconnect().catch(() => {});
-      // The SDK swallows transient errors and returns false. Treat that as a soft-failure
-      // so the parent loop reconnects and retries.
       if (res === false) return { done: false };
       return { done: true, res };
     } catch (error) {
@@ -1475,10 +1404,6 @@ class Manager extends EventEmitter {
 
   async _tryCalibrateTime(lock, address, attempt) {
     try {
-      // COMM_TIME_CALIBRATE requires an authenticated admin session — without it the
-      // firmware returns FAILED + errorCode=0x02 (ERROR_NO_PERMISSION). The admin login
-      // must happen as part of the connect handshake (via _connectLock(lock, true) in
-      // calibrateTime), not after the connection is established.
       await withTimeout(lock.calibrateTimeCommand(), 10000, 'calibrateTimeCommand ' + address);
       if (lock.isConnected()) await lock.disconnect().catch(() => {});
       return { done: true, res: true };
@@ -1494,10 +1419,6 @@ class Manager extends EventEmitter {
     if (lock === undefined) return false;
     try {
       for (let attempt = 1; attempt <= 3; attempt++) {
-        // needsAdmin=true: the lock rejects COMM_TIME_CALIBRATE with ERROR_NO_PERMISSION
-        // unless the session is admin-authenticated. Doing the admin login in the connect
-        // handshake (rather than after) is the only way that succeeds reliably — a separate
-        // macro_adminLogin call after _connectLock(false) gets "No response to checkAdmin".
         if (!(await this._connectLock(lock, true))) {
           if (attempt < 3) {
             await sleep(5000);
@@ -1539,13 +1460,10 @@ class Manager extends EventEmitter {
   async getAudio(address) {
     const lock = this.pairedLocks.get(address);
     if (!lock?.hasLockSound()) return false;
-    // Manager-level cache (populated by previous reads/writes) — no BLE, no mutex.
     if (this._cachedAudio.has(address)) return this._cachedAudio.get(address);
-    // Cache empty: connect and read from lock (mutex held via _connectLock)
     try {
       for (let attempt = 1; attempt <= 3; attempt++) {
         if (!(await this._connectLock(lock, false))) {
-          // getLockSound needs no adminAuth
           if (attempt < 3) {
             await sleep(5000);
             continue;
@@ -1610,33 +1528,14 @@ class Manager extends EventEmitter {
     if (!(await this._connectLock(lock, false))) {
       return false;
     }
-    // Posé après notre propre connexion : seule une opération utilisateur *suivante* peut
-    // l'interrompre (cf. _acquireUserRadio).
     lock._manualOplogRunning = true;
     lock._manualOplogAborted = false;
     try {
-      // Force the SDK's 0xffff fetch path (new events) so a manual refresh always pulls
-      // fresh entries. Keep noCache=false so the cache is merged — passing noCache=true
-      // makes the SDK re-fetch from sequence 0 (dozens of BLE round-trips, unreliable).
       if (reload) lock.newEvents = true;
-      // Seul chemin qui utilise encore all=true, donc le backfill des trous anciens du
-      // SDK : c'est ici, et seulement ici, que l'utilisateur demande explicitement un
-      // rattrapage complet. Le chemin automatique passe par oplog.js (lecture
-      // incrémentale) — voir le commentaire d'en-tête de ce module pour pourquoi le
-      // backfill ne peut pas tenir dans un cycle automatique.
       const startedAt = Date.now();
       console.log('getOperationLog: starting full fetch for', address, reload ? '(reload)' : '');
-      // Timeout: force-disconnect so the SDK's internal loop exits via the
-      // `if(!isConnected) break` path — the getOperationLog promise then resolves
-      // cleanly rather than being leaked while the mutex is released.
-      // La pause 1 s après disconnect laisse le SDK sortir avant qu'on rejette
-      // et relâche le mutex, évitant "Command already in progress" sur la prochaine connexion.
       const OPLOG_TIMEOUT_MS = 120000;
       let timeoutHandle;
-      // Le 3e argument borne les phases probe/backfill côté SDK (0.7.4+) : sans lui, le
-      // backfill continue de tourner après notre timeout et entre en collision avec la
-      // session BLE suivante. On garde une marge sous notre propre timeout pour que le
-      // SDK rende la main de lui-même plutôt que d'être coupé par la déconnexion forcée.
       const operationsPromise = lock.getOperationLog(true, false, { maxDurationMs: OPLOG_TIMEOUT_MS - 10000 });
       const timeoutPromise = new Promise((_, reject) => {
         timeoutHandle = setTimeout(async () => {
@@ -1654,14 +1553,6 @@ class Manager extends EventEmitter {
       }
       const operations = structuredClone(rawOps).filter(Boolean);
       console.log(`getOperationLog: ${operations.length} entries for ${address} in ${Date.now() - startedAt}ms`);
-      // Cette lecture manuelle ne passe pas par _processOperationLog : sans ceci, les
-      // seuils lastProcessedRecord/lastProcessedDate resteraient en retard sur ce que
-      // l'utilisateur vient de voir dans l'UI, et le prochain cycle automatique
-      // retrouverait ces mêmes opérations "nouvelles" — ré-émettant rétroactivement
-      // lockOperation/lockLock/lockUnlock pour des faits déjà connus. On avance donc les
-      // mêmes seuils ici, SANS émettre d'événement (même asymétrie intentionnelle que le
-      // cas `resynced` de _processOperationLog : ce n'est qu'un rattrapage de seuil, pas
-      // un nouvel évènement à notifier).
       if (lock._lastProcessedRecordNumber === undefined) {
         lock._lastProcessedRecordNumber = store.getLastProcessedRecord(address);
       }
@@ -1681,7 +1572,6 @@ class Manager extends EventEmitter {
       if (lock._manualOplogAborted) {
         console.log(`getOperationLog [${address}]: rafraîchissement interrompu pour une commande utilisateur`);
       } else if (error?.message?.includes('No response to checkAdmin')) {
-        // Le SDK a déjà loggé la stack trace via [ttlock:api] — on émet juste le contexte
         console.warn(`getOperationLog [${address}]: authentification admin BLE échouée — serrure hors portée ou occupée`);
       } else {
         console.error(`getOperationLog [${address}] error:`, error.message);
@@ -1698,15 +1588,8 @@ class Manager extends EventEmitter {
     if (lock === undefined) return false;
     if (!(await this._connectLock(lock))) return false;
     try {
-      // Timeout → false, comme une erreur : lockData est conservé. Si la commande avait
-      // malgré tout atteint la serrure, elle est réinitialisée mais reste appairée ici —
-      // même situation qu'une réponse perdue avant ce changement.
       const res = await withSessionTimeout(lock, lock.resetLock(), CREDENTIAL_OP_TIMEOUT_MS, 'resetLock ' + address);
       if (res) {
-        // Reset serrure : le compteur d'enregistrements firmware repartira de 0 au
-        // ré-appairage. Remettre les deux seuils de déduplication à 0 pour ne pas ignorer
-        // les futures opérations (recordNumber <= ancien seuil, operateDate <= ancienne
-        // date). Voir aussi le réalignement de tête dans _processOperationLog.
         store.setLastProcessedRecord(address, 0);
         store.setLastProcessedDate(address, 0);
         lock.removeAllListeners();
@@ -1739,25 +1622,23 @@ class Manager extends EventEmitter {
    * @returns {Promise<() => void>}
    */
   async _acquireMutex(address) {
-    // Chain onto the global radio queue: capture the current tail, then append our turn so
-    // the next caller waits for us. Awaiting `prev` blocks until the previous holder releases.
     const prev = this._radioChain;
     let releaseRadio;
     const myTurn = new Promise((r) => (releaseRadio = r));
     this._radioChain = prev.then(() => myTurn);
-    await prev.catch(() => {}); // a rejected predecessor must not wedge the chain
+    await prev.catch(() => {});
     let release;
     const promise = new Promise((r) => (release = r));
     this._bleMutex.set(address, promise);
     let released = false;
     return () => {
-      if (released) return; // idempotent: double release must not advance the chain twice
+      if (released) return;
       released = true;
       if (this._bleMutex.get(address) === promise) {
         this._bleMutex.delete(address);
       }
       release();
-      releaseRadio(); // hand the radio to the next waiter
+      releaseRadio();
     };
   }
 
@@ -1786,7 +1667,7 @@ class Manager extends EventEmitter {
   async _waitForConnecting(lock, address) {
     if (!lock.connecting) return false;
     console.log('Connect in progress, waiting for', address);
-    let wait = 200; // 20s max
+    let wait = 200;
     while (lock.connecting && wait > 0) {
       await sleep(100);
       wait--;
@@ -1802,18 +1683,10 @@ class Manager extends EventEmitter {
    * @returns {Promise<'ok'|'retry'|'abort'>}
    */
   async _doAdminLogin(lock, address, attempt) {
-    // Do NOT add any sleep here: every ms we wait reduces the chance of hitting
-    // the firmware's auth acceptance window. The 300 ms yield in _connectAttempt
-    // (before calling us) is already enough to flush stale disconnect events.
-    // Send checkAdminCommand immediately while the BLE radio is still warm.
     if (!lock.isConnected()) {
       console.warn('Lock already disconnected before macro_adminLogin', address, '— retrying connect');
       return attempt < 4 ? 'retry' : 'abort';
     }
-    // SDK default (3 retries × 200 ms) étendu à 800 ms entre retries : certains firmwares
-    // TTLock nécessitent plus de temps pour répondre à checkAdmin, surtout après une
-    // reconnexion BLE (état transitoire du firmware). maxRetries=3 conservé pour absorber
-    // les round-trips défaillants sans exploser en 36 tentatives.
     const adminOk = await lock.macro_adminLogin(3, 800).catch((e) => {
       const noResponse = e.message?.includes('No response to checkAdmin');
       console.warn(
@@ -1824,15 +1697,10 @@ class Manager extends EventEmitter {
       return false;
     });
     if (!adminOk && !lock.isConnected()) {
-      // Lock disconnected during admin login — treat as connect failure and retry.
       console.warn('macro_adminLogin disconnected lock', address, '— retrying connect');
       return attempt < 4 ? 'retry' : 'abort';
     }
     if (!adminOk) {
-      // Without adminAuth the credential reads will fail anyway — retry with a fresh BLE
-      // session. With maxRetries=1 (above) the loop is bounded: 4 connect attempts × 1 admin
-      // retry = 4 attempts per _connectLock, which is enough to absorb a flaky BLE link
-      // without exploding into the 36-attempt avalanche the SDK default produces.
       console.warn('macro_adminLogin returned false for', address, '— retrying connect');
       return attempt < 4 ? 'retry' : 'abort';
     }
@@ -1850,14 +1718,6 @@ class Manager extends EventEmitter {
   async _connectAttempt(lock, address, needsAdmin, attempt, skipDataRead = false, timeoutMs = 28000) {
     try {
       console.log(`Connect attempt ${attempt}/4 to ${address}${skipDataRead ? ' (rapide)' : ''}`);
-      // This wrapper timeout MUST stay larger than the SDK's own internal connect budget,
-      // otherwise we abort a connection the SDK is still completing: on a weak link the
-      // handshake finishes a moment later ('Connected to paired lock') and that late success
-      // races with our teardown — the exact contradictory 'failed (returned false)' seen in
-      // issue #25. As of SDK >=0.8.1 the connect-completion wait is event-driven rather than
-      // a fixed ~15s poll, so the typical case is much faster — but a weak link can still
-      // consume the SDK's full internal budget, so this 28000ms guard stays as a deliberately
-      // conservative worst-case margin (not tuned down as part of the SDK bump).
       const res = await withTimeout(lock.connect(skipDataRead), timeoutMs, 'connect ' + address);
       if (!res) {
         if (lock.connecting) {
@@ -1872,19 +1732,12 @@ class Manager extends EventEmitter {
         return false;
       }
       console.log('Connected to', address);
-      // Laisse passer un éventuel évènement de déconnexion en attente avant le login admin ;
-      // inutile (et coûteux) pour lock/unlock, qui n'en font pas.
       if (needsAdmin) await sleep(300);
       if (!lock.isConnected()) {
         console.warn('Lock self-disconnected right after onConnected', address, '— retrying');
         return attempt < 4 ? 'retry' : false;
       }
       if (needsAdmin) {
-        // Always reset adminAuth: the SDK's internal macro_adminLogin sets
-        // lock.adminAuth=true during connect(false)/onConnected even when the
-        // firmware session is not actually valid (e.g. after a dropped mid-auth).
-        // Skipping _doAdminLogin on a stale session causes every write/read
-        // command to fail with NO_PERMISSION (code=0x01).
         lock.adminAuth = false;
         const adminResult = await this._doAdminLogin(lock, address, attempt);
         if (adminResult === 'retry') {
@@ -1900,11 +1753,7 @@ class Manager extends EventEmitter {
       return true;
     } catch (error) {
       console.error(`Connect attempt ${attempt}/4 error:`, error.message);
-      // Reset so the next attempt doesn't skip macro_adminLogin on a stale session
       if (lock.adminAuth !== undefined) lock.adminAuth = false;
-      // Un timeout ici n'annule pas le connect() du SDK : sans ce nettoyage, la tentative
-      // suivante tombait sur « Connect already in progress » et une connexion tardive
-      // restait ouverte sans propriétaire.
       await this._abandonConnect(lock);
       return false;
     }
@@ -1916,7 +1765,7 @@ class Manager extends EventEmitter {
    * @param {import('ttlock-sdk-js').TTLock} lock
    */
   async _abandonConnect(lock) {
-    let wait = 50; // 5 s max — le SDK borne lui-même sa tentative
+    let wait = 50;
     while (lock.connecting && wait-- > 0) await sleep(100);
     if (lock.isConnected()) await lock.disconnect().catch(() => {});
     this._resetGatewayConnectState(lock);
@@ -1961,8 +1810,6 @@ class Manager extends EventEmitter {
         other._oplogAbandoned = true;
       }
       if (other._manualOplogRunning && !other._manualOplogAborted) {
-        // Les boucles de lecture du SDK sortent sur !isConnected() : couper la session est le
-        // seul moyen de rendre la radio avant la fin de la lecture complète.
         console.log('Rafraîchissement du journal de', other.getAddress(), 'interrompu pour une commande utilisateur');
         other._manualOplogAborted = true;
         if (other.isConnected()) other.disconnect().catch(() => {});
@@ -1980,24 +1827,11 @@ class Manager extends EventEmitter {
   async _connectLock(lock, needsAdmin = true, opts = {}) {
     const { skipDataRead = false, radioHeld = false, keepRadio = false, maxAttempts = 4, deadline = Infinity } = opts;
     const address = lock.getAddress();
-    // Cancel any pending background retry (initial connect(false) loop) so that a user
-    // operation is never delayed indefinitely by a retrying connect(false) that holds the
-    // mutex for 5-15 s per attempt.  After cancellation we still call _acquireMutex below
-    // which will wait for any *currently-running* retry's connect(false) to finish and
-    // release the mutex before we proceed — that is safe because the retry checks
-    // connectQueue.has(address) AFTER releasing the mutex, so our delete below ensures it
-    // won't reschedule itself once we take over.
     if (this.connectRetryTimers.has(address)) {
       clearTimeout(this.connectRetryTimers.get(address));
       this.connectRetryTimers.delete(address);
     }
-    // Remove from connectQueue so that _onLockDisconnected / _scheduleRetry won't
-    // reschedule a retry once the mutex is ours.
     this.connectQueue.delete(address);
-    // Fail-fast: ESP32 is rebooting — wait for _esp32RebootPending to clear
-    // (set to false by _setGatewayStatus('connected') when the ESP32 is back).
-    // _waitForGatewayReady is not used here because gatewayStatus may still be
-    // 'connected' while the TCP connection is hanging pre-disconnect.
     if (this.gateway === 'noble' && this._esp32RebootPending) {
       const deadline = Date.now() + 25000;
       while (this._esp32RebootPending && Date.now() < deadline) {
@@ -2008,18 +1842,12 @@ class Manager extends EventEmitter {
         return false;
       }
     }
-    // Fail-fast: with a noble gateway down, every BLE command resolves to
-    // "Disconnected while waiting for response". Hammering 4 attempts ×
-    // backoff per op is pure noise and delays recovery — wait briefly for the
-    // link, then give up cleanly (no mutex held yet → safe early return).
     if (this.gateway === 'noble' && this.gatewayStatus === 'disconnected') {
       if (!(await this._waitForGatewayReady(6000))) {
         console.warn(`Gateway noble déconnecté — connexion à ${address} abandonnée (réessai automatique à la reconnexion).`);
         return false;
       }
     }
-    // Serialize all BLE ops on this lock — without this, parallel user ops collide
-    // on the same BLE session and the SDK rejects them with "Command already in progress".
     if (!radioHeld || !this._mutexReleases.has(address)) {
       await this._acquireUserRadio(address);
     }
@@ -2034,32 +1862,21 @@ class Manager extends EventEmitter {
         return giveUp();
       }
     }
-    // Reuse the existing session only if it satisfies the admin requirement — a connected
-    // but non-admin session is unusable for credential reads (the SDK will spin up its own
-    // macro_adminLogin internally and fail the same way).
     if (lock.isConnected() && (!needsAdmin || lock.adminAuth)) return true;
     if ((await this._waitForConnecting(lock, address)) && (!needsAdmin || lock.adminAuth)) return true;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       if (lock.isConnected() && (!needsAdmin || lock.adminAuth)) return true;
-      // Gateway dropped mid-loop — remaining attempts are doomed, bail early.
       if (this.gateway === 'noble' && this.gatewayStatus === 'disconnected') {
         console.warn(`Gateway noble déconnecté pendant la connexion à ${address} — arrêt des tentatives.`);
         break;
       }
-      // Échéance de l'appelant : une tentative de moins de 5 s n'a aucune chance d'aboutir.
       const remaining = deadline - Date.now();
       if (remaining < 5000) break;
       const result = await this._connectAttempt(lock, address, needsAdmin, attempt, skipDataRead, Math.min(28000, remaining));
       if (result === true) return true;
-      // Exponential-ish back-off: 2 s, 4 s, 6 s between retries.
-      // Valeurs doublées (vs 1s/2s/3s) pour laisser le firmware TTLock se réinitialiser
-      // entre les tentatives quand checkAdmin ne répond pas.
       if (attempt < maxAttempts) await sleep(Math.min(attempt * 2000, Math.max(0, deadline - Date.now() - 5000)));
     }
     console.log('All connect attempts failed for', address);
-    // Release the mutex so a caller-side retry loop can re-acquire it without deadlocking
-    // (sauf keepRadio : l'appelant relance lui-même sans repasser par la file).
-    // _releaseConnect (called from caller's finally) will then no-op for this address.
     return giveUp();
   }
 
@@ -2110,8 +1927,6 @@ class Manager extends EventEmitter {
     }
   }
 
-  // Called by every user operation in a finally block to release the waitingForConnect
-  // guard and restart the monitor if the lock has already disconnected.
   _releaseConnect(address) {
     this.waitingForConnect.delete(address);
     if (!this.scanning) {
@@ -2123,8 +1938,6 @@ class Manager extends EventEmitter {
         this.emit('lockUpdated', lock);
       }
     }
-    // Release mutex last so that any handler triggered by lockUpdated (e.g. sendLockStatus)
-    // sees the lock as still busy — they should fall back to cache instead of issuing BLE.
     this._releaseMutex(address);
   }
 
@@ -2139,25 +1952,15 @@ class Manager extends EventEmitter {
     console.log('BLE Scan stopped');
     console.log('Refreshing paired locks');
     if (this.connectQueue.size > 0) {
-      await sleep(1000); // wait for BLE stack to settle after scan stop
+      await sleep(1000);
     }
     for (let [address, lock] of this.connectQueue) {
       console.log('Auto connect to', address);
-      // Hold the per-lock BLE mutex so this background connect doesn't race with a
-      // user op that fires the moment scanning=false flips.
       const release = await this._acquireMutex(address);
       try {
-        // Une opération utilisateur a pu prendre le relais pendant l'attente de la radio.
         if (!this.connectQueue.has(address) || this._userOpsWaiting > 0) continue;
-        // connect(false) to read device features (firmware, autoLock, passCode, etc.).
-        // No withTimeout here: the SDK has internal disconnect handling that resolves the
-        // promise. Wrapping with withTimeout would let the mutex be released while the SDK
-        // is still pushing BLE commands, causing "Command already in progress" on the next
-        // connect attempt.
         const result = await lock.connect(false);
         if (result === true) {
-          // Remove from connectQueue BEFORE disconnecting so _onLockDisconnected
-          // can call startMonitor() correctly
           this.connectQueue.delete(address);
           if (lock.isConnected() && !this.waitingForConnect.has(address)) {
             await lock.disconnect().catch(() => {});
@@ -2166,11 +1969,8 @@ class Manager extends EventEmitter {
         } else {
           console.log('Unsuccessful connect attempt to paired lock', address);
           this._resetGatewayConnectState(lock);
-          // lock stays in connectQueue for next retry
         }
       } catch (error) {
-        // Sans ce catch, une exception sortait de la boucle et sautait le redémarrage du
-        // monitor plus bas : radio sourde jusqu'au prochain scan manuel.
         console.error('Auto connect error for', address, ':', error.message);
       } finally {
         release();
@@ -2179,13 +1979,6 @@ class Manager extends EventEmitter {
 
     this.emit('scanStop');
     setTimeout(() => {
-      // Ne pas relancer le monitor si une opération BLE est en cours (mutex tenu).
-      // Noble arrête le scan lors de toute connexion BLE — sans ce guard, chaque
-      // connect(true) de _handleNewEventsUpdate déclenche un _onScanStopped qui
-      // relance le monitor 200 ms plus tard, ce qui génère des advertisements
-      // parasites et des Monitor stopped/started en boucle pendant le backoff.
-      // L'opération en cours (finally de _handleNewEventsUpdate / _releaseConnect)
-      // relancera le monitor elle-même une fois terminée.
       if (this._bleMutex.size > 0) return;
       this.client.startMonitor();
     }, 200);
@@ -2197,18 +1990,9 @@ class Manager extends EventEmitter {
    * @param {import('ttlock-sdk-js').TTLock} lock
    */
   async _connectPairedLockOnFound(lock) {
-    // Add to connectQueue BEFORE connecting so _onLockDisconnected sees it
-    // if the disconnect event fires during the connect attempt
     this.connectQueue.set(lock.getAddress(), lock);
-    // Hold the per-lock BLE mutex during the initial connect so user-op connects
-    // don't race with us on the same BLE session.
     const release = await this._acquireMutex(lock.getAddress());
     try {
-      // connect(false) = full connect: reads firmware, features (autoLock, passCode, etc.)
-      // The lock may self-disconnect after searchDeviceFeatureCommand — handle both cases.
-      // No withTimeout: the SDK has its own disconnect handling. Wrapping in withTimeout
-      // releases the mutex while the SDK still has commands in flight, which causes
-      // "Command already in progress" on the next connect.
       const result = await lock.connect(false).catch((error) => {
         console.warn('Initial connect error for', lock.getAddress(), ':', error.message);
         return false;
@@ -2219,23 +2003,16 @@ class Manager extends EventEmitter {
         this.connectQueue.delete(lock.getAddress());
         if (lock.isConnected()) {
           if (this.waitingForConnect.has(lock.getAddress())) {
-            // connect(false) may have left corrupted session (e.g. failed checkRandom)
-            // Force disconnect so _connectLock gets a fresh session via connect(true)
             await lock.disconnect().catch(() => {});
           } else {
-            // No user operation waiting: process log and disconnect normally
             await this._processOperationLog(lock);
             await lock.disconnect().catch(() => {});
           }
         }
-        // else: lock self-disconnected after feature scan (normal TTLock behavior)
-        // _onLockDisconnected will restart monitor
-        // _onLockUpdated will read operation log on next advertisement change
       } else {
         console.log('Unsuccessful connect attempt to paired lock', lock.getAddress());
         this._resetGatewayConnectState(lock);
         this._onInitialConnectFailure(lock);
-        // lock stays in connectQueue for retry on next scan
       }
     } finally {
       release();
@@ -2247,20 +2024,14 @@ class Manager extends EventEmitter {
    * @param {import('ttlock-sdk-js').TTLock} lock
    */
   async _handlePairedLockDiscovered(lock) {
-    // L'état initial du SDK est déduit des publicités (LOCKED dès que le bit « déverrouillé »
-    // est absent) : porte laissée ouverte sans auto-verrouillage + redémarrage de l'add-on
-    // = LOCK publié à tort. Non vérifié jusqu'à la première lecture live, que la connexion
-    // initiale (onConnected) ou _handleStatusUnverified effectue.
     lock.statusUnverified = true;
     this._bindLockEvents(lock);
-    // add it to the list of known locks immediately to prevent infinite retry loop
     this.pairedLocks.set(lock.getAddress(), lock);
     console.log('Discovered paired lock:', lock.getAddress());
     if (this.client.isMonitoring()) {
-      await sleep(1000); // wait for BLE stack to settle before connecting
+      await sleep(1000);
       await this._connectPairedLockOnFound(lock);
     } else {
-      // add it to the connect queue for later
       this.connectQueue.set(lock.getAddress(), lock);
     }
   }
@@ -2279,8 +2050,6 @@ class Manager extends EventEmitter {
     } else if (lock.isInitialized()) {
       console.log('Discovered unknown lock:', lock.toJSON());
     } else if (!this.newLocks.has(lock.getAddress())) {
-      // check if lock is in pairing mode
-      // add it to the list of new locks, ready to be initialized
       console.log('Discovered new lock:', lock.toJSON());
       this.newLocks.set(lock.getAddress(), lock);
       listChanged = true;
@@ -2333,18 +2102,10 @@ class Manager extends EventEmitter {
     this._lockOfflineWatchdog = setInterval(() => {
       const timeoutMs = envInt('LOCK_OFFLINE_TIMEOUT', 15, 1) * 60 * 1000;
       const now = Date.now();
-      // _lastSeen n'est alimenté que par les advertisements, qui ne circulent qu'en mode
-      // monitor. Passerelle tombée ou monitor mort ⇒ plus aucun contact pour AUCUNE
-      // serrure : les marquer offline signalerait un problème de portée inexistant. On
-      // repousse _lastSeen pour que le compte à rebours reparte de la reprise du monitor.
       const radioListening =
         (this.gateway !== 'noble' || this.gatewayStatus === 'connected') &&
         this.client?.isMonitoring?.() === true;
       if (!radioListening) {
-        // Radio occupée par NOS connexions (le scan est coupé pendant chacune) : ce n'est
-        // pas une panne d'écoute, ne rien repousser — sinon chaque lecture de journal
-        // remettait à zéro le compte à rebours de toutes les serrures, qui ne passaient
-        // quasiment jamais offline.
         if (this._bleMutex.size > 0 || this.waitingForConnect.size > 0) return;
         for (const address of this.pairedLocks.keys()) {
           if (this._lastSeen.has(address)) this._lastSeen.set(address, now);
@@ -2378,21 +2139,9 @@ class Manager extends EventEmitter {
     lock.on('scanICStart', () => this.emit('lockCardScan', lock));
     lock.on('scanFRStart', () => this.emit('lockFingerScan', lock));
     lock.on('scanFRProgress', () => this.emit('lockFingerScanProgress', lock));
-    // Reachability heartbeat: the low-level BLE device re-emits 'updated' on every raw
-    // advertisement (unlike the TTLock-level 'updated' bound above, which only fires
-    // when battery/lockedStatus/newEvents actually changed) — the only signal available
-    // for "still in range" between real state changes. Reached via internal coupling,
-    // like _attachGatewayWatchdog; feature-detected so an SDK shape change degrades to
-    // "no heartbeat" (offline watchdog stays inert for this lock) instead of a crash.
     if (lock.device && typeof lock.device.on === 'function') {
       lock.device.on('updated', () => {
         this._touchLastSeen(lock);
-        // Seul point d'entrée de la confirmation d'état. Le 'updated' de TTLock ne se
-        // déclenche que sur un changement batterie/newEvents/lockedStatus ; or une
-        // refermeture ne change AUCUN des trois (le bit isUnlock qui retombe ne prouve
-        // rien, cf. TTLockApi.updateFromTTDevice) — elle lève seulement statusUnverified,
-        // en silence. Branché ici, sur la publicité brute, l'état est confirmé dès la
-        // pub suivante au lieu d'attendre qu'un cycle oplog (60 s à 3 min) passe par là.
         if (lock.statusUnverified) {
           this._handleStatusUnverified(lock).catch((e) =>
             console.error('_handleStatusUnverified error:', e.message)
@@ -2411,14 +2160,8 @@ class Manager extends EventEmitter {
     if (lock.isPaired()) {
       this.pairedLocks.set(lock.getAddress(), lock);
       this._touchLastSeen(lock);
-      // Nouvelle session : la prochaine déconnexion est un événement neuf, elle ne doit
-      // pas être avalée par la fenêtre de déduplication de _onLockDisconnected — la
-      // serrure peut se déconnecter moins d'une seconde après s'être connectée.
       this._lastDisconnectAt.delete(lock.getAddress());
       console.log('Connected to paired lock ' + lock.getAddress());
-      // One-time migration: persist deviceInfo if not yet stored (locks paired before v1.4.0)
-      // Only run during initial monitor connects — NOT during user operations (would cause
-      // concurrent BLE reads since emit() is synchronous but _onLockConnected is async)
       if (!this.waitingForConnect.has(lock.getAddress()) && !store.getDeviceInfo(lock.getAddress())) {
         try {
           const deviceInfo = await lock.macro_readAllDeviceInfo();
@@ -2448,25 +2191,17 @@ class Manager extends EventEmitter {
   _scheduleRetry(lock) {
     const address = lock.getAddress();
     if (this.connectRetryTimers.has(address)) return;
-    // Back-off exponentiel (5 s → 5 min) au lieu d'un retry toutes les 5 s à vie : chaque
-    // tentative coupe le scan, donc une serrure injoignable rendait la radio sourde pour
-    // TOUTES les serrures et retardait chaque commande.
     const failures = lock._initialConnectFailures || 0;
     const delay = Math.min(5000 * 2 ** Math.max(failures - 1, 0), 5 * 60 * 1000);
     console.log('Initial connect failed for', address, `— retrying connect in ${Math.round(delay / 1000)}s`);
     const handle = setTimeout(async () => {
       console.log('Retrying initial connect for', address);
-      // Hold the per-lock BLE mutex while retrying so we don't race with user ops.
       const release = await this._acquireMutex(address);
       let succeeded = false;
       let attempted = false;
       try {
-        // Une commande utilisateur attend, ou a déjà pris le relais (connectQueue vidé par
-        // _connectLock) : céder la place.
         if (this._userOpsWaiting > 0 || !this.connectQueue.has(address)) return;
         attempted = true;
-        // Pas de withTimeout ici : le SDK (≥ 0.8.5) borne lui-même connect() et nettoie la
-        // session derrière lui ; un timeout externe relâchait la radio en pleine commande.
         succeeded = (await lock.connect(false).catch((error) => {
           console.warn('Retry connect error for', address, ':', error.message);
           return false;
@@ -2484,8 +2219,6 @@ class Manager extends EventEmitter {
           this._resetGatewayConnectState(lock);
         }
       } finally {
-        // Toujours, même si connect() a levé : un timer resté enregistré bloquait
-        // définitivement _scheduleRetry (garde ci-dessus) et laissait la serrure en file.
         this.connectRetryTimers.delete(address);
         release();
       }
@@ -2494,7 +2227,6 @@ class Manager extends EventEmitter {
       if (this.connectQueue.has(address)) {
         this._scheduleRetry(lock);
       }
-      // Rendre la radio à l'écoute entre deux tentatives.
       if (!this.scanning && this._bleMutex.size === 0 && this.waitingForConnect.size === 0) {
         this.client.startMonitor();
       }
@@ -2538,36 +2270,24 @@ class Manager extends EventEmitter {
    */
   async _onLockDisconnected(lock) {
     const address = lock.getAddress();
-    // Déduplication : le même `disconnected` remonte deux fois la pile BLE en mode
-    // gateway (cf. _lastDisconnectAt). Sans cette garde, startMonitor() et
-    // emit('lockUpdated') plus bas sont exécutés en double — scan relancé deux fois et
-    // republication MQTT redondante.
     const previous = this._lastDisconnectAt.get(address);
     this._lastDisconnectAt.set(address, Date.now());
     if (previous !== undefined && Date.now() - previous < 1000) return;
     console.log('Disconnected from lock ' + address);
     if (this.waitingForConnect.has(address)) {
-      // A user operation is in progress — do not restart monitor, _releaseConnect handles it.
       return;
     }
     if (this.connectQueue.has(address)) {
       if (this.connectRetryTimers.has(address)) {
-        // Retry already scheduled or running — ignore duplicate disconnect event
         return;
       }
       this._scheduleRetry(lock);
       return;
     }
-    // If the BLE mutex is held, a user operation is waiting to acquire it (e.g. _connectLock
-    // deleted connectQueue before getting the mutex, so the connectQueue check above is false).
-    // Do NOT start the monitor here — _releaseConnect will restart it once the op completes.
     if (this._bleMutex.has(address)) {
       return;
     }
-    // Normal disconnect after a user operation: restart monitor immediately.
     this.client.startMonitor();
-    // Push a status update so the UI receives cached autoLockTime/audio now that
-    // the lock is idle (Lock.fromTTLock skips BLE reads when isConnected==true).
     this.emit('lockUpdated', lock);
   }
 
@@ -2594,74 +2314,45 @@ class Manager extends EventEmitter {
    * @param {import('ttlock-sdk-js').TTLock} lock
    */
   async _handleNewEventsUpdate(lock) {
-    // The TTLock SDK emits paramsChanged.newEvents=true only on a false→true transition of
-    // lock.newEvents. If we set lock.newEvents=false ourselves the SDK will re-emit on the
-    // very next advertisement (false→true again) causing an infinite spam loop.
-    // Strategy: never set lock.newEvents=false here except after a failed connect where we
-    // genuinely want a retry on the next ad. For cooldown/busy paths we schedule a deferred
-    // reset so the retry happens after the cooldown expires rather than immediately.
-    // Configurable via l'option addon `oplog_cooldown` (env OPLOG_COOLDOWN, en secondes),
-    // défaut 60 s. La serrure diffuse newEvents=true dans TOUS ses advertisements même
-    // après lecture ; sans ce cooldown, on se reconnecte toutes les ~15 s en permanence
-    // (drain de batterie). 60 s est un compromis : délai de notification max 60 s,
-    // ~1 connexion/minute. Réductible via l'option si plus de réactivité est souhaitée
-    // (ex. 20 s pour capturer les auto-verrouillages T+12 s).
     const OPLOG_COOLDOWN_MS = envInt('OPLOG_COOLDOWN', 60, 5) * 1000;
-    // Circuit breaker : après des échecs consécutifs de connect(true)/admin-login,
-    // _scheduleNewEventsBackoff ouvre une fenêtre de cooldown exponentielle. Tant
-    // qu'elle est ouverte, on ignore complètement les pubs newEvents — c'est ce qui
-    // stoppe la tempête de reconnexion (No response to checkAdmin → retry toutes les
-    // ~3 s à l'infini, batterie de la serrure vidée, log noyé).
     if (lock._newEventsCooldownUntil && Date.now() < lock._newEventsCooldownUntil) {
       if (!lock._newEventsResetTimer) {
         lock._newEventsResetTimer = setTimeout(() => {
           lock._newEventsResetTimer = null;
-          lock.newEvents = false; // re-emit on next advertisement → one retry
+          lock.newEvents = false;
         }, lock._newEventsCooldownUntil - Date.now());
       }
       return;
     }
     if (lock._lastOperationLogFetch && Date.now() - lock._lastOperationLogFetch < OPLOG_COOLDOWN_MS) {
-      // Still within cooldown — don't reconnect, don't touch lock.newEvents (avoid spam loop).
-      // Schedule a one-shot reset so we retry once the cooldown expires.
       if (!lock._newEventsResetTimer) {
         const remaining = OPLOG_COOLDOWN_MS - (Date.now() - lock._lastOperationLogFetch);
         lock._newEventsResetTimer = setTimeout(() => {
           lock._newEventsResetTimer = null;
-          lock.newEvents = false; // triggers re-emit on next advertisement → retry
+          lock.newEvents = false;
         }, remaining);
       }
       return;
     }
-    // If lock is already connected / busy: do nothing. The ongoing operation will call
-    // _processOperationLog or disconnect, which sets lock._lastOperationLogFetch and the
-    // normal cooldown path will take over. Don't touch lock.newEvents here (avoids spam).
     if (lock.isConnected() || lock._processingOperationLog || this.waitingForConnect.has(lock.getAddress())) return;
-    // Cancel any pending deferred reset — we are about to process now
     if (lock._newEventsResetTimer) {
       clearTimeout(lock._newEventsResetTimer);
       lock._newEventsResetTimer = null;
     }
-    // Hold the BLE mutex during this background read so we don't race with user ops.
     const release = await this._acquireMutex(lock.getAddress());
-    // Gardes revérifiées après l'attente de la radio : une lecture a pu aboutir entre-temps
-    // (cooldown), ou une commande utilisateur attend — elle passe d'abord, on réessaie après.
     if (this._userOpsWaiting > 0 || lock.isConnected() ||
       (lock._lastOperationLogFetch && Date.now() - lock._lastOperationLogFetch < OPLOG_COOLDOWN_MS)) {
       release();
       if (this._userOpsWaiting > 0 && !lock._newEventsResetTimer) {
         lock._newEventsResetTimer = setTimeout(() => {
           lock._newEventsResetTimer = null;
-          lock.newEvents = false; // re-emit on next advertisement → retry
+          lock.newEvents = false;
         }, 15000);
       }
       return;
     }
     let weConnected = false;
     try {
-      // withTimeout: a wedged connect(true) here would hold the mutex indefinitely and
-      // freeze every user op (delete passcode, unlock, …) on _acquireMutex. Plus long que
-      // le budget interne du SDK (20 s) pour le laisser abandonner proprement le premier.
       let timedOut = false;
       const result = await withTimeout(lock.connect(true), 25000, 'newEventsConnect ' + lock.getAddress()).catch(async (e) => {
         timedOut = true;
@@ -2671,20 +2362,13 @@ class Manager extends EventEmitter {
       });
       if (!result) {
         if (!timedOut) {
-          // Sans ce log, un connect() qui échoue en silence (pas de réponse du gateway,
-          // connexion refusée…) n'apparaît que sous forme de « newEvents: échec #N ».
           console.warn(`_onLockUpdated: connect(true) a échoué pour ${lock.getAddress()} (pas de connexion BLE établie)`);
         }
         this._resetGatewayConnectState(lock);
-        this._scheduleNewEventsBackoff(lock); // connect failed — back off, don't spam
+        this._scheduleNewEventsBackoff(lock);
         return;
       }
       weConnected = true;
-      // Vérifier que la serrure est toujours connectée avant de lire l'oplog —
-      // connect(true) peut retourner true alors que la serrure s'est déjà
-      // déconnectée (déconnexion immédiate côté firmware). Sans ce guard,
-      // _processOperationLog lit le cache SDK et retourne true, ce qui reset
-      // le circuit-breaker à tort.
       if (!lock.isConnected()) {
         console.warn('Lock disconnected immediately after connect(true)', lock.getAddress(), '— backoff');
         this._scheduleNewEventsBackoff(lock);
@@ -2692,15 +2376,8 @@ class Manager extends EventEmitter {
       }
       const oplogOk = await this._processOperationLog(lock);
       if (oplogOk) {
-        // BLE + admin login réels — clear the failure breaker so the lock returns to the
-        // normal fast (~25 s) oplog cadence (self-healing).
         lock._newEventsFailCount = 0;
         lock._newEventsCooldownUntil = 0;
-        // La serrure rediffuse newEvents=true dans TOUS ses advertisements, y compris
-        // quand la lecture n'a rien ramené : sans ce compteur on se reconnecte toutes les
-        // 60 s à vie (batterie). Après EMPTY_MAX lectures vides d'affilée, on réutilise le
-        // back-off exponentiel (cap 3 min). Le premier lot non vide remet tout à zéro, donc
-        // la réactivité normale revient dès qu'une vraie opération apparaît.
         const EMPTY_MAX = 5;
         if (lock._lastOplogNewCount > 0) {
           lock._newEventsEmptyCount = 0;
@@ -2715,27 +2392,16 @@ class Manager extends EventEmitter {
           }
         }
       } else {
-        // _processOperationLog a échoué (macro_adminLogin ou erreur de lecture) —
-        // activer le backoff exponentiel pour ne pas respammer la serrure.
         this._scheduleNewEventsBackoff(lock);
       }
     } catch (error) {
-      // lock.connect() can throw "NobleDevice is not connected" if BLE disconnects
-      // during readBasicInfo(). Swallow it here — _onLockUpdated is called via EventEmitter
-      // and has no awaiter, so any unhandled rejection becomes an uncaughtException.
       console.error('_onLockUpdated connect/process error:', error.message);
-      this._scheduleNewEventsBackoff(lock); // connect failed — back off, don't spam
+      this._scheduleNewEventsBackoff(lock);
     } finally {
-      // Disconnect inside the mutex so the next user op gets a clean session — this also
-      // serves as the cleanup path for the withTimeout above (forces SDK to drop any
-      // pending commands left over from a stalled connect).
       if (lock.isConnected()) {
         await lock.disconnect().catch(() => {});
       }
       release();
-      // Relancer le monitor si Noble l'a arrêté pendant le connect(true) et que
-      // _onScanStopped a sauté le startMonitor() (guard _bleMutex.size > 0 actif).
-      // Après release(), le mutex est libéré — on peut redémarrer le scan en toute sécurité.
       if (!this.scanning && this._bleMutex.size === 0 && this.waitingForConnect.size === 0) {
         this.client.startMonitor();
       }
@@ -2769,7 +2435,6 @@ class Manager extends EventEmitter {
     try {
       bindings.disconnect(uuid);
     } catch (error) {
-      /* le websocket peut être fermé — l'état local est déjà remis à zéro */
     }
     console.warn(`[Gateway] État de connexion bloqué réinitialisé pour ${lock.getAddress()} (cancelConnect absent du SDK)`);
     return true;
@@ -2803,8 +2468,8 @@ class Manager extends EventEmitter {
    * @param {string} reason libellé affiché dans le log
    */
   _openNewEventsCooldown(lock, attempt, reason) {
-    const BASE_MS = 15 * 1000; // premier backoff : 15 s (compromis réactivité / protection batterie)
-    const MAX_MS = 3 * 60 * 1000; // cap: au plus une tentative toutes les 3 min
+    const BASE_MS = 15 * 1000;
+    const MAX_MS = 3 * 60 * 1000;
     const backoff = Math.min(BASE_MS * 2 ** (Math.max(attempt, 1) - 1), MAX_MS);
     lock._newEventsCooldownUntil = Date.now() + backoff;
     console.warn(
@@ -2816,7 +2481,7 @@ class Manager extends EventEmitter {
     }
     lock._newEventsResetTimer = setTimeout(() => {
       lock._newEventsResetTimer = null;
-      lock.newEvents = false; // re-emit on next advertisement → one retry
+      lock.newEvents = false;
     }, backoff);
   }
 
@@ -2833,10 +2498,6 @@ class Manager extends EventEmitter {
    * @param {import('ttlock-sdk-js').TTLock} lock
    */
   async _handleLockedStatusUpdate(lock) {
-    // updateFromTTDevice du SDK a déjà mis lockedStatus à LOCKED/UNLOCKED avant
-    // d'émettre 'updated' avec paramsChanged.lockedStatus=true, donc getLockStatus()
-    // retourne ici depuis le cache sans déclencher de commande BLE — quel que soit
-    // l'état de connexion.
     const status = await lock.getLockStatus();
     if (status == LockedStatus.LOCKED || status == LockedStatus.UNLOCKED) {
       this.emit('lockStateUpdated', lock);
@@ -2860,25 +2521,14 @@ class Manager extends EventEmitter {
    */
   async _handleStatusUnverified(lock) {
     if (!lock.statusUnverified) return;
-    // Garde de ré-entrance. Ce chemin part désormais de CHAQUE publicité (une toutes les
-    // quelques secondes), alors qu'un cycle complet connexion + lecture + déconnexion dure
-    // plus longtemps que ça. Sans ce drapeau, les publicités reçues pendant le cycle
-    // passaient toutes les gardes ci-dessous (le cooldown n'est horodaté qu'à la fin) et
-    // s'empilaient sur _acquireMutex, pour n'être écartées qu'après l'avoir obtenu.
     if (lock._statusCheckInFlight) return;
     const STATUS_CHECK_COOLDOWN_MS = envInt('STATUS_CHECK_COOLDOWN', 10, 2) * 1000;
     if (lock._lastStatusCheckFetch && Date.now() - lock._lastStatusCheckFetch < STATUS_CHECK_COOLDOWN_MS) {
       return;
     }
-    // Si une connexion est déjà en cours (ex. _handleNewEventsUpdate), la laisser résoudre
-    // statusUnverified elle-même — onConnected() le fait pour toute connexion, quelle que
-    // soit son origine.
     if (lock.isConnected() || lock._processingOperationLog || this.waitingForConnect.has(lock.getAddress())) {
       return;
     }
-    // Échecs répétés (serrure hors de portée, passerelle muette) : back-off exponentiel en
-    // plus du cooldown, sinon chaque publicité relance une connexion de 25 s qui affame les
-    // commandes utilisateur.
     const failCount = lock._statusCheckFailCount || 0;
     if (failCount > 0 && lock._lastStatusCheckFetch) {
       const backoff = Math.min(15000 * 2 ** (failCount - 1), 5 * 60 * 1000);
@@ -2888,14 +2538,8 @@ class Manager extends EventEmitter {
     const release = await this._acquireMutex(lock.getAddress());
     let weConnected = false;
     try {
-      // Peut avoir été résolu par une connexion concurrente pendant l'attente du mutex.
       if (!lock.statusUnverified) return;
-      // Une commande utilisateur attend la radio : elle passe d'abord (la prochaine
-      // publicité relancera cette vérification).
       if (this._userOpsWaiting > 0 || lock.isConnected()) return;
-      // Horodaté dès l'acquisition de la radio, AVANT la connexion : un connect qui échoue
-      // ne doit pas laisser le cooldown vide, sinon la publicité suivante (quelques secondes
-      // plus tard) relançait une connexion complète — tempête de reconnexions.
       lock._lastStatusCheckFetch = Date.now();
       const result = await withTimeout(lock.connect(true), 25000, 'statusCheckConnect ' + lock.getAddress()).catch(async (e) => {
         console.warn('_handleStatusUnverified connect timed out:', e.message);
@@ -2909,25 +2553,7 @@ class Manager extends EventEmitter {
       }
       lock._statusCheckFailCount = 0;
       weConnected = true;
-      // connect(true) pose skipDataRead, et onConnected() teste `!this.skipDataRead` avant
-      // de lancer searchBycicleStatusCommand : la branche de confirmation est sautée, et
-      // lockedStatus est réaffecté depuis le bit d'advertisement — celui-là même dont on
-      // sait qu'il ne prouve rien. statusUnverified reste donc vrai à ce stade.
-      //
-      // D'où cette lecture live explicite, et surtout AWAITED : sans elle, la confirmation
-      // se produisait dans le handler de 'lockStateUpdated' (ha.updateLockState →
-      // getLockStatus), c'est-à-dire en concurrence avec le `await lock.disconnect()` du
-      // finally ci-dessous — « Command already in progress », puis repli sur le cache
-      // périmé, donc publication d'un UNLOCK alors que la serrure venait de se reverrouiller.
-      //
-      // Horodaté AVANT la lecture : le cooldown doit courir depuis la tentative, pas depuis
-      // son succès. Stampé après, un échec (serrure qui se déconnecte en cours de requête)
-      // laissait le compteur vide et la publicité suivante relançait aussitôt un cycle
-      // complet — donc une reconnexion toutes les quelques secondes sur une serrure déjà
-      // en difficulté, exactement ce que le cooldown existe pour empêcher.
       await lock.getLockStatus(true);
-      // getLockStatus(true) a remis statusUnverified à false : le getLockStatus() de
-      // ha.updateLockState déclenché par cet émit lit désormais le cache frais, sans BLE.
       this.emit('lockStateUpdated', lock);
     } catch (error) {
       console.error('_handleStatusUnverified error:', error.message);
@@ -2949,10 +2575,6 @@ class Manager extends EventEmitter {
    */
   async _onLockUpdated(lock, paramsChanged) {
     console.log('lockUpdated', paramsChanged);
-    // Publier l'état immédiatement depuis le cache BLE (pas de connexion BLE requise).
-    // Ne pas attendre _handleNewEventsUpdate (5–15 s) avant de notifier HA du changement
-    // d'état : lockedStatus utilise les données de l'advertisement en mémoire et retourne
-    // en < 10 ms lorsque la serrure n'est pas connectée.
     if (paramsChanged.lockedStatus === true) {
       this._handleLockedStatusUpdate(lock).catch((e) =>
         console.error('_handleLockedStatusUpdate error:', e.message)
@@ -2962,38 +2584,18 @@ class Manager extends EventEmitter {
       this.emit('lockUpdated', lock);
       this.emit('lockBatteryUpdated', lock);
     }
-    // Connexion BLE pour lire le journal opérationnel (5–15 s) — lancé après le
-    // fire-and-forget lockedStatus pour ne pas bloquer cette branche lente.
-    // Connect/disconnect for the newEvents branch is handled inside _handleNewEventsUpdate.
     if (paramsChanged.newEvents === true && lock.hasNewEvents()) {
       await this._handleNewEventsUpdate(lock);
     }
-    // Pas d'appel à _handleStatusUnverified ici : il est branché sur la publicité brute
-    // (lock.device 'updated', cf. _bindLockEvents). Le brancher aussi sur cet évènement-ci
-    // n'ajouterait rien — 'updated' de TTLock n'est émis qu'en réponse à une publicité,
-    // donc le chemin brut se déclenche de toute façon — et ferait deux appels concurrents
-    // pour la même pub, dont l'un serait rejeté par les gardes.
   }
 
   async _processOperationLog(lock) {
-    // Prevent concurrent executions for the same lock
     if (lock._processingOperationLog) return false;
     lock._processingOperationLog = true;
     lock._oplogAbandoned = false;
     try {
-      // Guard secondaire : si la serrure s'est déconnectée entre le check dans
-      // _handleNewEventsUpdate et ici (race condition), éviter de lire le cache.
       if (!lock.isConnected()) return false;
-      // Forcer un vrai handshake BLE : si adminAuth est encore true d'une session
-      // précédente (onDisconnected pas encore traité dans l'event loop), macro_adminLogin()
-      // court-circuiterait le checkAdmin/checkRandom BLE et retournerait true immédiatement,
-      // autorisant le retour du cache oplog sans connexion admin réelle. On remet adminAuth
-      // à false pour garantir que chaque appel à getOperationLog() ici effectue un vrai login.
       lock.adminAuth = false;
-      // État live lu EN PREMIER : c'est l'information la plus attendue côté HA, et la
-      // serrure coupe souvent la liaison peu après la lecture du journal (observé :
-      // « lecture live de l'état échouée … Lock is not connected » après 300 opérations).
-      // Une requête de statut ne demande pas de login admin.
       let liveStatus = LockedStatus.UNKNOWN;
       try {
         liveStatus = await lock.getLockStatus(true);
@@ -3003,10 +2605,6 @@ class Manager extends EventEmitter {
           error.message
         );
       }
-      // Filet de sécurité : la lecture incrémentale est bornée par construction (sonde
-      // limitée + budget 20 s), mais une commande BLE peut rester bloquée jusqu'à 10 s.
-      // Au-delà du budget, on déconnecte pour que les boucles du SDK sortent via leur
-      // garde `isConnected()` et que le mutex BLE soit rendu aux opérations utilisateur.
       const OPLOG_READ_TIMEOUT_MS = 45 * 1000;
       let timeoutHandle;
       const readPromise = readOperationLogIncremental(lock);
@@ -3026,31 +2624,13 @@ class Manager extends EventEmitter {
         clearTimeout(timeoutHandle);
       }
       const operations = Array.isArray(readResult.operations) ? readResult.operations : [];
-      // Filtrer les opérations déjà traitées lors d'une lecture précédente.
-      // Le firmware TTLock continue à retourner les mêmes entrées (ex. DOOR_SENSOR,
-      // type=30) dans ses advertisements newEvents tant qu'elles ne sont pas
-      // acquittées par le cloud — ce qui n'est pas possible en offline. Sans ce
-      // filtre, on émettrait lockUnlock/lockLock à chaque cycle (~60 s) pour des
-      // événements historiques, déclenchant des automations HA en boucle.
-      //
-      // Le critère PRINCIPAL est `operateDate`, pas `recordNumber` : le journal firmware
-      // est circulaire (plafond ≈ 4998 sur R6) et repart ensuite sur des index bas. Un
-      // seuil purement numérique rejetait alors toutes les nouvelles opérations à vie.
-      // `recordNumber` ne sert plus que de départage à date égale (même seconde).
-      // Les deux seuils sont chargés depuis deviceInfoData.json au premier appel pour
-      // survivre aux redémarrages de l'addon.
       if (lock._lastProcessedRecordNumber === undefined) {
         lock._lastProcessedRecordNumber = store.getLastProcessedRecord(lock.getAddress());
       }
       if (lock._lastProcessedDate === undefined) {
         lock._lastProcessedDate = store.getLastProcessedDate(lock.getAddress());
       }
-      // Tête d'écriture connue AVANT la sonde : référence pour l'amorçage et le
-      // réalignement. Tout ce que la sonde a découvert au-delà est, par construction, neuf.
       const head = readResult.head;
-      // Un rattrapage (amorçage après mise à jour, ou réalignement de tête) est publié
-      // sur les capteurs mais N'ÉMET PAS d'événements : rejouer des heures d'opérations
-      // déclencherait rétroactivement les automations HA branchées sur `event.*_operation`.
       const { newOps, lastRecord, lastDate, resynced } = selectNewOperations(operations, head, {
         lastRecord: lock._lastProcessedRecordNumber,
         lastDate: lock._lastProcessedDate
@@ -3058,11 +2638,6 @@ class Manager extends EventEmitter {
       if (resynced && head && head.recordNumber < lock._lastProcessedRecordNumber) {
         console.warn(`_processOperationLog [${lock.getAddress()}]: tête d'écriture #${head.recordNumber} < seuil ${lock._lastProcessedRecordNumber} — journal circulaire (ou reset serrure), réalignement du seuil`);
       }
-      // Succès = handshake admin confirmé PENDANT la lecture, ou à défaut des
-      // enregistrements réellement nouveaux. Sans handshake, getOperationLog renvoie
-      // silencieusement le cache SDK (cf. TTLock.js : `if (!adminOk) return this.operationLog`),
-      // indiscernable d'une lecture réussie — d'où ce garde-fou, qui évite de remettre à
-      // zéro le circuit-breaker newEvents sur une lecture fantôme.
       if (!readResult.adminOk && newOps.length === 0) {
         console.warn(`_processOperationLog [${lock.getAddress()}]: adminAuth absent — authentification admin BLE échouée ou déconnexion pendant la lecture`);
         lock._lastOperationLogFetch = Date.now();
@@ -3070,15 +2645,8 @@ class Manager extends EventEmitter {
       }
       lock.newEvents = false;
       lock._lastOperationLogFetch = Date.now();
-      // Utilisé par _handleNewEventsUpdate pour espacer les reconnexions quand la serrure
-      // rediffuse newEvents=true sans qu'aucune opération n'apparaisse.
       lock._lastOplogNewCount = newOps.length;
-      // Résumé borné aux NOUVELLES opérations : `operations` est le journal complet en
-      // cache, on ne veut pas déballer tout ça à chaque cycle.
       const totalOps = operations.length;
-      // Les seuils sont persistés même sans nouveauté : un réalignement seul doit survivre,
-      // sinon il serait rejoué à chaque cycle. Les setters du store sont no-op à valeur
-      // inchangée, donc aucune écriture disque superflue.
       lock._lastProcessedRecordNumber = lastRecord;
       lock._lastProcessedDate = lastDate;
       store.setLastProcessedRecord(lock.getAddress(), lastRecord);
@@ -3095,12 +2663,6 @@ class Manager extends EventEmitter {
         console.log('_processOperationLog: succès pour', lock.getAddress(),
           `(journal ${totalOps} op(s), tête ${headLabel}, aucune nouvelle)`);
       }
-      // Émettre un évènement par NOUVELLE opération (ordre chronologique) pour l'entité
-      // HA `event` — historique/automation par opération. On enrichit un CLONE
-      // (recordTypeName/category/passwordName) sans muter le cache SDK, qui serait sinon
-      // persisté enrichi puis re-enrichi (cf. getPersistedOperationLog).
-      // Tri par date : après un tour du journal circulaire, l'ordre des recordNumber ne
-      // reflète plus l'ordre chronologique.
       const chronological = [...newOps].sort(
         (a, b) => (a.operateDate || 0) - (b.operateDate || 0) || a.recordNumber - b.recordNumber
       );
@@ -3112,9 +2674,6 @@ class Manager extends EventEmitter {
           this.emit('lockOperation', lock, this._enrichOperation(structuredClone(op)));
         }
       }
-      // Émettre une seule fois pour l'état final des NOUVELLES opérations uniquement.
-      // Parcours chronologique : sur un journal circulaire l'ordre des recordNumber ne
-      // donne plus l'ordre des évènements, et c'est bien le DERNIER qui fixe l'état.
       let lastStatus = LockedStatus.UNKNOWN;
       for (let op of chronological) {
         if (LogOperateCategory.UNLOCK.includes(op.recordType)) {
@@ -3123,22 +2682,13 @@ class Manager extends EventEmitter {
           lastStatus = LockedStatus.LOCKED;
         }
       }
-      // L'état live (lu en début de session, cf. plus haut) prime ; à défaut, la dernière
-      // opération de verrouillage/déverrouillage du journal. getLockStatus(true) lève une
-      // erreur en cas d'échec au lieu de rendre un cache périmé (SDK ≥ 0.8.5).
       const finalStatus = liveStatus != LockedStatus.UNKNOWN ? liveStatus : lastStatus;
       if (finalStatus === LockedStatus.UNLOCKED) this.emit('lockUnlock', lock);
       else if (finalStatus === LockedStatus.LOCKED) this.emit('lockLock', lock);
       return true;
     } catch (error) {
       console.error('_processOperationLog error:', error.message);
-      // Couper toute lecture encore en vol : sans ce drapeau, la sonde continuerait à
-      // émettre des commandes BLE après le retour de cette fonction, donc après le
-      // relâchement du mutex — et entrerait en collision avec la session suivante.
       lock._oplogAbandoned = true;
-      // Reset newEvents so the next advertisement doesn't immediately re-enter this path.
-      // Also stamp _lastOperationLogFetch so the cooldown guard fires for 60s —
-      // prevents a tight retry loop when the lock keeps disconnecting during the fetch.
       lock.newEvents = false;
       lock._lastOperationLogFetch = Date.now();
       return false;

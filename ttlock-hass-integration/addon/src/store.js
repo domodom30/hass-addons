@@ -1,6 +1,19 @@
 import { promises as fs } from 'node:fs';
 import { isPairedEntry } from './lockDataImport.js';
 
+/**
+ * Retire le padding NUL des chaînes lues en GATT (ex. nom 2a00 : "R6_b89c5f\u0000\u0000…").
+ * Le SDK fait un simple `Buffer.toString()`, donc les octets 0x00 de fin de la caractéristique
+ * se retrouvent dans le nom affiché, MQTT et lockData.json.
+ * @param {any} value
+ * @returns {any} la chaîne nettoyée (undefined si vide), ou la valeur telle quelle si non-string
+ */
+export function cleanBleString(value) {
+  if (typeof value !== 'string') return value;
+  const cleaned = value.replace(/\u0000/g, '').trim();
+  return cleaned === '' ? undefined : cleaned;
+}
+
 class Store {
   settingsPath = '/data';
   lockData = [];
@@ -38,22 +51,18 @@ class Store {
 
   setLockData(newData) {
     const incoming = Array.isArray(newData) ? newData : [];
-    // Guard against credential loss: the SDK emits updatedLockData on both
-    // dataUpdated AND lockReset, and an entry observed mid-failed-connect can
-    // be missing its admin block. Without this check a single degraded emit
-    // would overwrite lockData.json and permanently break checkAdmin.
     const prevByAddress = new Map();
     for (const entry of this.lockData) {
       if (entry && entry.address) prevByAddress.set(entry.address, entry);
     }
-    this.lockData = incoming.map((entry) => {
+    this.lockData = incoming.map((raw) => {
+      const entry = this._cleanDeviceCache(raw);
       if (this._isPairedEntry(entry)) return entry;
       const prev = entry && entry.address ? prevByAddress.get(entry.address) : undefined;
       if (prev && this._isPairedEntry(prev)) {
         console.warn(`Refusing to persist degraded lockData for ${entry && entry.address} — keeping previous credentials`);
         return prev;
       }
-      // No valid prior entry (e.g. a brand-new lock still mid-pairing) — keep as-is.
       return entry;
     });
     this.saveData();
@@ -161,6 +170,7 @@ class Store {
    * @param {string} name BLE-advertised name
    */
   setLockName(address, name) {
+    name = cleanBleString(name);
     if (!address || !name) return;
     if (!this.deviceInfoData[address]) this.deviceInfoData[address] = {};
     if (this.deviceInfoData[address].name === name) return;
@@ -174,7 +184,7 @@ class Store {
    * @returns {string|undefined}
    */
   getLockName(address) {
-    return this.deviceInfoData[address]?.name;
+    return cleanBleString(this.deviceInfoData[address]?.name);
   }
 
   /**
@@ -216,7 +226,7 @@ class Store {
   setLastProcessedRecord(address, recordNumber) {
     if (!address || typeof recordNumber !== 'number') return;
     if (!this.deviceInfoData[address]) this.deviceInfoData[address] = {};
-    if (this.deviceInfoData[address].lastProcessedRecord === recordNumber) return; // no-op
+    if (this.deviceInfoData[address].lastProcessedRecord === recordNumber) return;
     this.deviceInfoData[address].lastProcessedRecord = recordNumber;
     this.saveData();
   }
@@ -240,7 +250,7 @@ class Store {
   setLastProcessedDate(address, operateDate) {
     if (!address || typeof operateDate !== 'number') return;
     if (!this.deviceInfoData[address]) this.deviceInfoData[address] = {};
-    if (this.deviceInfoData[address].lastProcessedDate === operateDate) return; // no-op
+    if (this.deviceInfoData[address].lastProcessedDate === operateDate) return;
     this.deviceInfoData[address].lastProcessedDate = operateDate;
     this.saveData();
   }
@@ -267,7 +277,7 @@ class Store {
     if (!address || (kind !== 'op' && kind !== 'unlock')) return;
     if (!this.deviceInfoData[address]) this.deviceInfoData[address] = {};
     if (!this.deviceInfoData[address].lastPublished) this.deviceInfoData[address].lastPublished = {};
-    if (this.deviceInfoData[address].lastPublished[kind] === recordNumber) return; // no-op
+    if (this.deviceInfoData[address].lastPublished[kind] === recordNumber) return;
     this.deviceInfoData[address].lastPublished[kind] = recordNumber;
     this.saveData();
   }
@@ -312,7 +322,7 @@ class Store {
     if (!address || typeof recordNumber !== 'number' || typeof operateDate !== 'number') return;
     if (!this.deviceInfoData[address]) this.deviceInfoData[address] = {};
     const current = this.deviceInfoData[address].lastPublishedEvent;
-    if (current && current.recordNumber === recordNumber && current.operateDate === operateDate) return; // no-op
+    if (current && current.recordNumber === recordNumber && current.operateDate === operateDate) return;
     this.deviceInfoData[address].lastPublishedEvent = { recordNumber, operateDate };
     this.saveData();
   }
@@ -376,14 +386,48 @@ class Store {
     return { ...entry, operationLog: sparse };
   }
 
+  /**
+   * Nettoie les chaînes de `deviceCache` (valeurs GATT statiques mises en cache par le SDK)
+   * de leur padding NUL. Les clés dont la valeur devient vide sont retirées. Renvoie
+   * l'entrée telle quelle si rien n'est à nettoyer. Fonction pure — aucun effet de bord.
+   * @param {any} entry
+   * @returns {any}
+   */
+  _cleanDeviceCache(entry) {
+    const cache = entry?.deviceCache;
+    if (!cache || typeof cache !== 'object') return entry;
+    let changed = false;
+    const cleaned = {};
+    for (const [key, value] of Object.entries(cache)) {
+      const v = cleanBleString(value);
+      if (v !== value) changed = true;
+      if (v !== undefined) cleaned[key] = v;
+    }
+    return changed ? { ...entry, deviceCache: cleaned } : entry;
+  }
+
+  /**
+   * Vue sérialisable de lockData, identique à ce qui est écrit sur disque : operationLog
+   * densifié (aucun `null`, borné à MAX_OPLOG) et deviceCache sans padding NUL. Sert à
+   * l'écriture de lockData.json et à l'éditeur de configuration de l'interface.
+   * In-memory lockData stays intact so the SDK's sequence-number tracking is unaffected.
+   * @returns {Array}
+   */
+  getLockDataForExport() {
+    return this.lockData.map((raw) => {
+      const entry = this._cleanDeviceCache(raw);
+      if (!entry || !Array.isArray(entry.operationLog)) return entry;
+      return { ...entry, operationLog: this._denseOperationLog(entry.operationLog) };
+    });
+  }
+
   async loadData() {
     try {
       await fs.access(this.settingsPath + '/lockData.json');
       const lockDataTxt = (await fs.readFile(this.settingsPath + '/lockData.json')).toString();
       const parsed = JSON.parse(lockDataTxt);
-      // Ré-indexe operationLog par recordNumber : le fichier est dense (sans null) mais le
-      // SDK attend un tableau creux indexé par recordNumber (cf. _reindexOperationLog).
-      this.lockData = (Array.isArray(parsed) ? parsed : []).map((entry) => this._reindexOperationLog(entry));
+      this.lockData = (Array.isArray(parsed) ? parsed : []).map((entry) =>
+        this._reindexOperationLog(this._cleanDeviceCache(entry)));
     } catch (error) {
       this.lockData = [];
       if (error.code !== 'ENOENT') {
@@ -435,11 +479,6 @@ class Store {
   }
 
   async saveData() {
-    // Sérialise les écritures : les appels fire-and-forget concurrents (setLockData,
-    // setDeviceInfo, setLockFeatures, alias…) ne doivent jamais se disputer le même nom
-    // de .tmp, sinon le premier rename consomme le fichier et les suivants tombent sur
-    // ENOENT. La coalescence fusionne les rafales — chaque _doSaveData() relit l'état
-    // mémoire courant à son exécution, donc on persiste toujours la version la plus récente.
     this._savePending = true;
     if (this._saving) return this._saveChain;
     this._saving = true;
@@ -460,22 +499,12 @@ class Store {
     try {
       const lockPath = this.settingsPath + '/lockData.json';
       const tmpLock = lockPath + '.tmp';
-      // Keep one generation of backup so credentials are recoverable if a
-      // degraded write ever slips through (manual restore of lockData.json.bak).
       try {
         await fs.copyFile(lockPath, lockPath + '.bak');
       } catch (error) {
         if (error.code !== 'ENOENT') console.warn('lockData.json backup failed:', error.message);
       }
-      // Densifie operationLog avant écriture : le tableau en mémoire est creux (indexé par
-      // recordNumber côté SDK), donc JSON.stringify sèmerait un `null` par recordNumber non
-      // lu. On densifie TOUJOURS (pas seulement au-delà de 300) pour que le fichier ne
-      // contienne aucun `null`, tout en bornant aux 300 opérations les plus récentes.
-      // In-memory lockData stays intact so the SDK's sequence-number tracking is unaffected.
-      const lockDataToSave = this.lockData.map((entry) => {
-        if (!entry || !Array.isArray(entry.operationLog)) return entry;
-        return { ...entry, operationLog: this._denseOperationLog(entry.operationLog) };
-      });
+      const lockDataToSave = this.getLockDataForExport();
       await fs.writeFile(tmpLock, Buffer.from(JSON.stringify(lockDataToSave)));
       await this.fileDataRename(tmpLock, lockPath);
     } catch (error) {
@@ -490,7 +519,6 @@ class Store {
     }
     try {
       const tmpDeviceInfo = this.settingsPath + '/deviceInfoData.json.tmp';
-      // S'assurer que le répertoire existe avant d'écrire (utile en dev ou premier démarrage).
       await fs.mkdir(this.settingsPath, { recursive: true }).catch((mkdirErr) => {
         if (mkdirErr.code !== 'EEXIST') console.warn('deviceInfoData mkdir failed:', mkdirErr.message);
       });

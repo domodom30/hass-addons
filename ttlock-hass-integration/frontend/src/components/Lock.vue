@@ -1,14 +1,15 @@
 <template>
   <v-card :loading="waiting" class="lock-card pa-0 d-flex flex-column h-100">
-    <!-- Header -->
+
     <div class="d-flex align-start pa-4 pb-3">
       <div class="flex-grow-1 overflow-hidden">
         <div class="text-subtitle-1 font-weight-bold text-truncate">
           {{ lock.name }}
         </div>
-        <div class="text-caption text-medium-emphasis font-mono text-truncate">
-          {{ lock.address }}
-        </div>
+        <span class="mac-badge font-mono mt-1">
+          <v-icon icon="mdi-bluetooth" size="12" class="flex-shrink-0" />
+          <span class="text-truncate">{{ lock.address }}</span>
+        </span>
       </div>
       <v-chip
         :color="stateColor"
@@ -21,7 +22,7 @@
       </v-chip>
     </div>
 
-    <!-- Center: lock state -->
+
     <div
       class="lock-visual flex-grow-1 d-flex flex-column align-center justify-center px-4 py-4"
     >
@@ -30,22 +31,26 @@
           <v-icon :key="stateIcon" :icon="stateIcon" :color="stateColor" size="36" />
         </transition>
       </div>
-      <!-- Informations : libellé explicite pour chaque valeur -->
+
       <div v-if="stats.length" class="lock-stats w-100">
-        <div v-for="stat in stats" :key="stat.key" class="lock-stat d-flex align-center ga-2">
-          <v-icon size="18" :icon="stat.icon" :color="stat.color" class="flex-shrink-0" />
-          <div class="min-w-0">
-            <div class="text-caption text-medium-emphasis lh-tight text-truncate">{{ stat.label }}</div>
-            <div
-              class="text-body-2 font-weight-medium lh-tight text-truncate"
-              :class="stat.color ? `text-${stat.color}` : ''"
-            >{{ stat.value }}</div>
-          </div>
+        <div
+          v-for="stat in stats"
+          :key="stat.key"
+          class="lock-stat"
+          :title="`${stat.label} : ${stat.value}`"
+          :style="{ '--stat-rgb': `var(--v-theme-${stat.color || 'on-surface'})` }"
+        >
+          <v-icon size="14" :icon="stat.icon" :color="stat.color" class="flex-shrink-0" />
+          <span class="lock-stat-label text-medium-emphasis">{{ stat.label }}</span>
+          <span
+            class="lock-stat-value font-weight-medium"
+            :class="stat.color ? `text-${stat.color}` : ''"
+          >{{ stat.value }}</span>
         </div>
       </div>
     </div>
 
-    <!-- Footer actions -->
+
     <v-divider />
     <div class="d-flex align-center pa-3 ga-2">
       <v-btn
@@ -99,7 +104,7 @@
       >
 
       <template v-if="!canPair">
-        <!-- Menu contextuel -->
+
         <v-menu>
           <template #activator="{ props }">
             <v-btn
@@ -110,7 +115,7 @@
             />
           </template>
           <v-list density="comfortable">
-            <v-list-item @click="openOverlay('logs')">
+            <v-list-item @click="openActivity">
               <template #prepend>
                 <v-icon color="success" size="18" class="mr-3"
                   >mdi-console-line</v-icon
@@ -156,7 +161,7 @@
       </template>
     </div>
 
-    <!-- Dialogue de renommage -->
+
     <v-dialog v-model="renameDialog" max-width="420">
       <v-card>
         <v-card-title class="text-subtitle-1">{{
@@ -253,7 +258,6 @@ export default {
       if (this.lock.locked === 1) return "mdi-lock-open-variant";
       return "mdi-help-circle-outline";
     },
-    // Verrouillé = état sûr (vert), déverrouillé = attention (orange).
     stateColor() {
       if (this.canPair) return "secondary";
       if (this.lock.locked === 0) return "success";
@@ -284,7 +288,7 @@ export default {
         stats.push({
           key: "autolock",
           icon: "mdi-lock-clock",
-          color: null,
+          color: this.lock.autoLockTime > 0 ? "success" : "warning",
           label: this.$t("lock.autoLockTime"),
           value:
             this.lock.autoLockTime > 0
@@ -296,7 +300,7 @@ export default {
         stats.push({
           key: "audio",
           icon: this.lock.audio ? "mdi-volume-high" : "mdi-volume-off",
-          color: null,
+          color: this.lock.audio ? "success" : "warning",
           label: this.$t("lock.sound"),
           value: this.lock.audio ? this.$t("lock.soundOn") : this.$t("lock.soundOff"),
         });
@@ -335,6 +339,9 @@ export default {
         console.error(error);
       }
     },
+    openActivity() {
+      this.$router.push({ name: "Activity", params: { address: this.lock.address } });
+    },
     openOverlay(overlay) {
       this.$store.commit("setOverlay", { overlay, address: this.lock.address });
     },
@@ -359,17 +366,6 @@ export default {
 </script>
 
 <style scoped>
-.lock-card {
-  transition:
-    transform 0.2s ease,
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
-}
-.lock-card:hover {
-  transform: translateY(-2px);
-  border-color: rgb(var(--v-theme-primary));
-  box-shadow: 0 4px 18px -8px rgba(var(--v-theme-primary), 0.35);
-}
 .font-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.72rem;
@@ -389,20 +385,35 @@ export default {
   background: rgba(var(--v-theme-warning), 0.12);
 }
 .lock-stats {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
 }
 .lock-stat {
-  padding: 6px 10px;
-  border-radius: 10px;
-  background: rgba(var(--v-theme-on-surface), 0.04);
-}
-.lh-tight {
-  line-height: 1.25;
-}
-.min-w-0 {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
+  padding: 2px 8px 2px 6px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  line-height: 18px;
+  white-space: nowrap;
+  background: rgba(var(--stat-rgb), 0.06);
+  border: 1px solid rgba(var(--stat-rgb), 0.22);
+}
+.mac-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(var(--v-theme-primary), 0.15);
+  color: rgb(var(--v-theme-primary));
+  font-weight: 600;
+  line-height: 16px;
 }
 .bg-secondary-tonal {
   background: rgba(var(--v-theme-secondary), 0.12);

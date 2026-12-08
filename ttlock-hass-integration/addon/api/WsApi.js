@@ -168,7 +168,7 @@ class WsApi {
     const message = new Message();
     message.setType('config');
     message.setData({
-      config: JSON.stringify(store.getLockData())
+      config: JSON.stringify(store.getLockDataForExport())
     });
     this._send(message.toJSON());
   }
@@ -229,9 +229,6 @@ class WsApi {
         console.debug('getLocks: lock not yet connected', err.message);
       }
     }
-    // Persisted-but-offline locks: keep paired locks visible so their cached
-    // operation log (lockData.json) stays reachable even when the lock is not
-    // advertising / the gateway is down. BLE-visible entries take precedence.
     for (const entry of store.getLockData()) {
       if (!entry?.address || seen.has(entry.address)) continue;
       seen.add(entry.address);

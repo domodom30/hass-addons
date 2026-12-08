@@ -1,7 +1,7 @@
 <template>
   <div v-if="lock.address">
     <v-row>
-      <!-- Settings -->
+
       <v-col cols="12" md="6">
         <v-card class="pa-0 h-100 d-flex flex-column">
           <div class="px-5 pt-4 pb-2">
@@ -58,9 +58,9 @@
         </v-card>
       </v-col>
 
-      <!-- Right column -->
+
       <v-col cols="12" md="6">
-        <!-- Sync clock -->
+
         <v-card class="mb-4">
           <div class="px-5 pt-4 pb-2">
             <div class="d-flex align-center ga-2 mb-1">
@@ -83,7 +83,7 @@
           </v-card-text>
         </v-card>
 
-        <!-- Device info -->
+
         <v-card v-if="lock.manufacturer || lock.model || lock.firmware" class="mb-4">
           <div class="px-5 pt-4 pb-2">
             <div class="d-flex align-center ga-2 mb-1">
@@ -110,7 +110,7 @@
           </v-card-text>
         </v-card>
 
-        <!-- Danger zone -->
+
         <v-card class="danger-card">
           <div class="px-5 pt-4 pb-2">
             <div class="d-flex align-center ga-2 mb-1">
@@ -245,6 +245,6 @@ export default {
 
 <style scoped>
 .danger-card {
-  border-color: rgba(239, 68, 68, 0.4) !important;
+  border-color: rgba(var(--v-theme-error), 0.4) !important;
 }
 </style>

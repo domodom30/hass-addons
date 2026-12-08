@@ -13,7 +13,6 @@ class Api {
     this.store = store;
     if (url === undefined) {
       let path = globalThis.location.href.replace('http', 'ws').replace(globalThis.location.hash, '').replace('/frontend/', '/api');
-      // local development (addon has to be started also)
       if (!path.endsWith('/api')) {
         path += 'api';
       }
@@ -31,12 +30,7 @@ class Api {
       });
 
       this.ws.addEventListener('message', this._onMessage.bind(this));
-      // When the socket drops (e.g. dev proxy ECONNRESET, page sleep) the in-flight
-      // request's reply lands in a closed socket and is silently dropped server-side.
-      // Clear waiting flags so the UI can recover instead of spinning forever.
       this.ws.addEventListener('close', this._onClose.bind(this));
-      // After reconnect, re-issue the last pending request so the active view (Operations,
-      // Credentials, Config) refreshes its data without the user having to click again.
       this.ws.addEventListener('open', this._onOpen.bind(this));
     }
 
@@ -422,8 +416,6 @@ class Api {
       this.store.commit('setWaitingEsp32Reboot', false);
       this.store.commit('setError', { message: 'ESP32 reboot request failed (unreachable or auth error)' });
     } else {
-      // Keep spinner until the WS reconnects (cleared by setGatewayStatus → 'connected').
-      // Safety fallback: clear after 60 s if the ESP32 never comes back.
       if (this._esp32RebootTimeout) clearTimeout(this._esp32RebootTimeout);
       this._esp32RebootTimeout = setTimeout(() => {
         this._esp32RebootTimeout = null;

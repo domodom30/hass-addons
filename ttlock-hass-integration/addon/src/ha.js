@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import mqtt from 'async-mqtt';
 import manager from './manager.js';
-import store from './store.js';
+import store, { cleanBleString } from './store.js';
 import { LockedStatus } from '@domodom30/ttlock-sdk-js';
 import {
   BRIDGE_AVAILABILITY_TOPIC,
@@ -28,9 +28,6 @@ import {
   isNewerOperation
 } from './mqttTopics.js';
 
-// Read once at module load — used to populate the discovery `origin` block (HA
-// convention since 2023.8: attributes entities to the integration that created them,
-// shown on the device page). package.json is always present alongside this file.
 const ADDON_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).version;
 
 class HomeAssistant {
@@ -82,9 +79,6 @@ class HomeAssistant {
     if (this._connecting || this._stopping) return;
     this._connecting = true;
     try {
-      // Tear down any previous client first — the old 'close' handler must not
-      // survive, otherwise listeners accumulate and several clients reconnect
-      // in parallel.
       if (this.client) {
         this.client.removeAllListeners();
         await this.client.end(true).catch(() => {});
@@ -94,8 +88,7 @@ class HomeAssistant {
       this.client = await mqtt.connectAsync(this.mqttUrl, {
         username: this.mqttUser || undefined,
         password: this.mqttPass || undefined,
-        // Disable mqtt.js' built-in auto-reconnect — we drive a single
-        // reconnection loop ourselves via the 'close' handler.
+        protocolVersion: 5,
         reconnectPeriod: 0,
         will: {
           topic: BRIDGE_AVAILABILITY_TOPIC,
@@ -105,7 +98,6 @@ class HomeAssistant {
         }
       });
 
-      // Arrêt demandé pendant la connexion : disconnect() n'a pas vu ce client.
       if (this._stopping) {
         await this.client.end(true).catch(() => {});
         this.client = null;
@@ -126,9 +118,6 @@ class HomeAssistant {
 
       await this.client.subscribe(commandSubscription(), { qos: 1 });
       this.connected = true;
-      console.log('MQTT connected');
-      // Publishes bridge availability 'online' then republishes every known
-      // lock — required because the broker may have restarted.
       await this._republishAll();
     } catch (error) {
       console.error('MQTT connection failed:', error.message);
@@ -151,7 +140,6 @@ class HomeAssistant {
     }
     const client = this.client;
     if (!client) return;
-    // connected = false avant end() : le handler 'close' ne doit pas planifier de reconnexion.
     const wasConnected = this.connected;
     this.connected = false;
     if (wasConnected) {
@@ -179,12 +167,12 @@ class HomeAssistant {
   _buildDevice(lock, id) {
     const address = lock.getAddress();
     const deviceInfo = lock.deviceInfo || store.getDeviceInfo(address);
-    const rawModel = lock.getModel();
-    const rawFirmware = lock.getFirmware();
-    const rawManufacturer = lock.getManufacturer();
+    const rawModel = cleanBleString(lock.getModel());
+    const rawFirmware = cleanBleString(lock.getFirmware());
+    const rawManufacturer = cleanBleString(lock.getManufacturer());
     return {
       identifiers: ['ttlock_' + id],
-      name: store.getLockAlias(address) || lock.getName(),
+      name: store.getLockAlias(address) || cleanBleString(lock.getName()),
       manufacturer: rawManufacturer && rawManufacturer !== 'unknown' ? rawManufacturer : '',
       model: rawModel && rawModel !== 'unknown' ? rawModel : deviceInfo?.modelNum || '',
       sw_version: rawFirmware && rawFirmware !== 'unknown' ? rawFirmware : deviceInfo?.firmwareRevision || ''
@@ -228,7 +216,7 @@ class HomeAssistant {
   async configureLock(lock, force = false) {
     if (!this.connected) return;
     const address = lock.getAddress();
-    const name = store.getLockAlias(address) || lock.getName();
+    const name = store.getLockAlias(address) || cleanBleString(lock.getName());
     if (!force && this.configuredLocks.get(address) === name) return;
 
     const id = lockIdFromAddress(address);
@@ -250,9 +238,6 @@ class HomeAssistant {
           payload_unlock: 'UNLOCK',
           state_locked: 'LOCK',
           state_unlocked: 'UNLOCK',
-          // `state` est absent quand l'état n'est pas vérifié (cf. updateLockState) : default('')
-          // rend un payload vide, que la plateforme lock de HA ignore (état conservé) au lieu de
-          // journaliser « 'dict object' has no attribute 'state' ».
           value_template: "{{ value_json.state | default('') }}",
           optimistic: false,
           retain: false,
@@ -358,12 +343,6 @@ class HomeAssistant {
           icon: 'mdi:gesture-tap',
           state_topic: operationEventTopic(id),
           event_types: OPERATION_EVENT_TYPES,
-          // NI value_template NI json_attributes_topic ici. La plateforme `event` de HA
-          // exige que le payload reste un objet JSON portant `event_type` ; un template
-          // qui le réduit à la chaîne nue ('lock') le fait rejeter — l'entité restait
-          // bloquée sur `unknown` et HA journalisait « No valid JSON event payload
-          // detected » à chaque opération. Le payload de buildOperationEventPayload est
-          // déjà au bon format, et HA promeut lui-même les autres clés en attributs.
           qos: 1,
           ...avail,
           ...origin
@@ -382,8 +361,6 @@ class HomeAssistant {
           payload_on: PAYLOAD_ONLINE,
           payload_off: PAYLOAD_OFFLINE,
           qos: 1,
-          // Depends on the bridge only so it stays visible/historised even
-          // when the lock itself is offline.
           availability: [{ topic: BRIDGE_AVAILABILITY_TOPIC, payload_available: PAYLOAD_ONLINE, payload_not_available: PAYLOAD_OFFLINE }],
           ...origin
         }
@@ -394,9 +371,6 @@ class HomeAssistant {
       for (const entity of entities) {
         await this._publish(discoveryConfigTopic(this.discovery_prefix, entity.component, id, entity.objectId), entity.payload, { retain: true, qos: 1 });
       }
-      // Purge des entités retirées : la découverte MQTT est retained, donc sans payload
-      // vide sur leur topic de config HA garderait les orphelines à vie. Idempotent —
-      // chaque (re)configuration nettoie une installation héritée.
       for (const [component, objectId] of REMOVED_DISCOVERY_OBJECT_IDS) {
         await this._publish(discoveryConfigTopic(this.discovery_prefix, component, id, objectId), '', { retain: true, qos: 1 });
       }
@@ -429,27 +403,14 @@ class HomeAssistant {
     if (!this.connected) return;
     try {
       const id = lockIdFromAddress(lock.getAddress());
-      // Champ en cache, jamais getLockStatus() : cet accesseur lance une vraie commande BLE
-      // tant que statusUnverified est vrai, et ce handler n'est pas attendu par le manager.
-      // Émis depuis 'lockConnected' pendant un connect(true) (skipDataRead → statusUnverified
-      // reste vrai), il entrait en collision avec la lecture du journal d'opérations sur la
-      // même session GATT (« Command already in progress » / « Unprocessed responses »).
-      // Rien n'est perdu : le manager confirme l'état (getLockStatus(true), awaité) avant
-      // chaque lockLock/lockUnlock/lockStateUpdated — même raisonnement que api/Lock.js.
       const lockedStatus = lock.lockedStatus;
       const statePayload = {
         rssi: lock.getRssi()
       };
-      // -1 = jamais lu (valeur initiale du SDK) : ne pas publier un niveau de batterie fictif.
+
       const battery = lock.getBattery();
       if (typeof battery === 'number' && battery >= 0) statePayload.battery = battery;
-      // statusUnverified : le cache vient du bit isUnlock de l'advertisement, non probant
-      // (ex. refermeture par le capteur de porte). On ne publie pas un état potentiellement
-      // périmé — l'état confirmé arrivera par l'évènement émis après la vérification.
-      // Sinon on reprend le dernier état VÉRIFIÉ : le message est retained, et un payload sans
-      // `state` écraserait l'état confirmé — après un redémarrage de HA la serrure resterait
-      // `unknown` jusqu'à la prochaine opération. Ce n'est pas l'état non probant du cache,
-      // c'est celui que HA affiche déjà.
+
       const address = lock.getAddress();
       if (lockedStatus != LockedStatus.UNKNOWN && !lock.statusUnverified) {
         statePayload.state = lockedStatus == LockedStatus.LOCKED ? 'LOCK' : 'UNLOCK';
@@ -494,10 +455,7 @@ class HomeAssistant {
       const ops = manager.getPersistedOperationLog(address);
       const last = latestOperation(ops);
       if (!last) return;
-      // Déduplication : skip si le recordNumber n'a pas changé depuis la dernière
-      // publication. Le seuil est PERSISTÉ (deviceInfoData) et non plus gardé en
-      // mémoire, pour ne pas republier — et donc re-déclencher des automations HA —
-      // à chaque redémarrage de l'addon (les messages retained suffisent).
+
       const lastRecord = last.recordNumber ?? null;
       if (!force && store.getLastPublishedRecord(address, 'op') === lastRecord) return;
       const id = lockIdFromAddress(address);
@@ -526,7 +484,6 @@ class HomeAssistant {
       const ops = manager.getPersistedOperationLog(address);
       const last = latestUnlock(ops);
       if (!last) return;
-      // Déduplication : même logique (persistée) que publishLastOperation.
       const lastRecord = last.recordNumber ?? null;
       if (!force && store.getLastPublishedRecord(address, 'unlock') === lastRecord) return;
       const id = lockIdFromAddress(address);
@@ -547,16 +504,12 @@ class HomeAssistant {
    */
   async _republishAll() {
     await this._publish(BRIDGE_AVAILABILITY_TOPIC, PAYLOAD_ONLINE, { retain: true, qos: 1 });
-    // Toutes les serrures appairées, pas seulement configuredLocks : un lockPaired/lockConnected
-    // émis avant la connexion MQTT est sorti de configureLock sur `!this.connected`, sans
-    // enregistrer la serrure — elle ne serait jamais republiée avant le prochain évènement BLE.
+
     for (const lock of manager.pairedLocks?.values?.() ?? []) {
       try {
         await this.configureLock(lock, true);
         await this.publishLockAvailability(lock, true);
         await this.updateLockState(lock);
-        // force : le broker a pu perdre ses messages retained, la déduplication par
-        // recordNumber laisserait alors last_operation/last_access vides.
         await this.publishLastOperation(lock, true);
         await this.publishLastUnlock(lock, true);
         await this._replayMissedEvents(lock);
@@ -577,10 +530,7 @@ class HomeAssistant {
       const address = lock.getAddress();
       const id = lockIdFromAddress(address);
       const payload = buildDoorSensorFaultPayload(manager.getPersistedOperationLog(address));
-      // Pas de déduplication par recordNumber ici, contrairement à publishLastOperation :
-      // `count` bouge aussi quand le journal circulaire fait sortir une ancienne anomalie
-      // par le bas, sans qu'aucun nouveau record n'apparaisse. Publication retained à chaque
-      // rafraîchissement — charge négligeable, et le broker écrase la valeur précédente.
+
       await this._publish(doorSensorFaultTopic(id), payload, { retain: true, qos: 1 });
     } catch (error) {
       console.error('MQTT publishDoorSensorFaults error:', error.message);
@@ -634,11 +584,6 @@ class HomeAssistant {
   }
 
   /**
-   * Mise à jour rapide de l'état de la serrure (battery/rssi/state) depuis le cache BLE,
-   * émise par _handleLockedStatusUpdate avant que la connexion BLE soit établie pour lire
-   * le journal opérationnel. Ne publie PAS last_operation ni last_access (données pas encore
-   * disponibles à cet instant — elles seront publiées par _onLockUnlock/_onLockLock après
-   * la lecture complète du log via _processOperationLog).
    * @param {import('ttlock-sdk-js').TTLock} lock
    */
   async _onLockStateUpdated(lock) {
@@ -649,7 +594,7 @@ class HomeAssistant {
    * @param {import('ttlock-sdk-js').TTLock} lock
    */
   async _onLockBatteryUpdated(lock) {
-    await this.configureLock(lock); // no-op unless alias changed since last discovery publish
+    await this.configureLock(lock);
     await this._refreshLock(lock);
   }
 
@@ -670,8 +615,6 @@ class HomeAssistant {
         discoveryConfigTopic(this.discovery_prefix, 'sensor', id, 'door_sensor_fault'),
         discoveryConfigTopic(this.discovery_prefix, 'event', id, 'operation'),
         discoveryConfigTopic(this.discovery_prefix, 'binary_sensor', id, 'connectivity'),
-        // Entités retirées en 2.6.7 : toujours purgées au dépairage pour nettoyer les
-        // installations antérieures (source de vérité unique dans mqttTopics.js).
         ...REMOVED_DISCOVERY_OBJECT_IDS.map(([component, objectId]) =>
           discoveryConfigTopic(this.discovery_prefix, component, id, objectId))
       ];
@@ -681,8 +624,6 @@ class HomeAssistant {
         }
         await this._publish(topic, '', { retain: true, qos: 1 });
       }
-      // Purge retained data topics so a re-pair starts clean. (operationEventTopic is
-      // published non-retained, so nothing lingers there — no need to purge it.)
       for (const topic of [stateTopic(id), lockAvailabilityTopic(id), lastOperationTopic(id), lastUnlockTopic(id), doorSensorFaultTopic(id)]) {
         await this._publish(topic, '', { retain: true, qos: 1 });
       }
@@ -723,7 +664,7 @@ class HomeAssistant {
   async _publishOperationEvent(lock, op) {
     const address = lock.getAddress();
     const id = lockIdFromAddress(address);
-    // NON-retained: an event is a point-in-time trigger, not a state to restore.
+
     await this._publish(operationEventTopic(id), buildOperationEventPayload(op), {
       retain: false,
       qos: 1
@@ -766,10 +707,6 @@ class HomeAssistant {
       const address = lock.getAddress();
       let threshold = store.getLastPublishedEvent(address);
       if (!threshold) {
-        // First run of this feature (fresh pair, or upgrade from a version that didn't
-        // track it) — same rule as the automatic path's "AMORÇAGE" resync: adopt the
-        // already-processed anchor as the baseline instead of replaying the entire
-        // persisted history as events, which would retroactively flood HA automations.
         threshold = { recordNumber: store.getLastProcessedRecord(address), operateDate: store.getLastProcessedDate(address) };
         store.setLastPublishedEvent(address, threshold);
         return;
@@ -792,8 +729,6 @@ class HomeAssistant {
    */
   _afterLockCommand(address, ok) {
     if (ok === true) return;
-    // Commande échouée ou remplacée : republier l'état connu pour que HA quitte l'état
-    // transitoire et n'affiche pas silencieusement une commande qui n'a jamais eu lieu.
     const lock = manager.pairedLocks.get(address);
     if (lock) this.updateLockState(lock);
   }
@@ -804,18 +739,14 @@ class HomeAssistant {
    * @param {Buffer} message
    */
   _onMQTTMessage(topic, message) {
-    /**
-     * Topic: ttlock/e1581b3a605e/set
-       Message: UNLOCK
-     */
+
     const parsed = parseCommandTopic(topic);
     if (parsed) {
       const command = message.toString('utf8');
       if (process.env.MQTT_DEBUG == '1') {
         console.log('MQTT command:', parsed.address, command);
       }
-      // Promesses non attendues (handler d'EventEmitter) : sans .catch(), un rejet de
-      // _connectLock & co devient une unhandledRejection, fatale depuis Node 15.
+
       switch (command) {
         case 'LOCK':
           manager.lockLock(parsed.address)

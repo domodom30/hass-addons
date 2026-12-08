@@ -37,8 +37,6 @@ function makeLock(options = {}) {
     isConnected: () => lock.connected,
     emit: (event) => lock.emitted.push(event),
     async getOperationLog(all) {
-      // Phase 0xffff du SDK : n'expose jamais les enregistrements ajoutés depuis la
-      // dernière lecture — seule la sonde les fait apparaître.
       lock.allFlag = all;
       lock.adminAuth = adminOk;
       return operationLog.filter(Boolean);
@@ -61,8 +59,6 @@ const op = (recordNumber, recordType = 7) => ({
 });
 
 test('aucune lecture ne repart sous le dernier record connu', async () => {
-  // Cache borné (Store.MAX_OPLOG) : 3 entrées pour un maxRecordNumber de 4298, soit
-  // ~4295 « trous ». Le mode all=true du SDK les relisait tous à chaque cycle.
   const lock = makeLock({ records: [op(4296), op(4297), op(4298)] });
 
   const result = await readOperationLogIncremental(lock);
@@ -85,7 +81,6 @@ test('les enregistrements ajoutés sont captés et persistés', async () => {
 
   const result = await readOperationLogIncremental(lock);
 
-  // La sonde repart à zéro à chaque trouvaille : 11 et 12 pleins, puis 13..17 vides.
   assert.deepEqual(lock.reads, [11, 12, 13, 14, 15, 16, 17]);
   assert.equal(lock.operationLog[12].recordNumber, 12);
   assert.deepEqual(result.operations.map((entry) => entry.recordNumber), [10, 11, 12]);
@@ -93,8 +88,6 @@ test('les enregistrements ajoutés sont captés et persistés', async () => {
 });
 
 test('wrap-around: un vieil enregistrement réémis compte comme une sonde vide', async () => {
-  // Passé la fin du journal le firmware réémet un record ancien (recordNumber <= max) :
-  // sans cette règle la sonde ne s'arrêterait jamais.
   const lock = makeLock({ records: [op(10)], appended: [] });
   lock.probeOperationLog = async (sequence) => {
     lock.reads.push(sequence);
@@ -148,32 +141,23 @@ test('SDK sans probeOperationLog: dégradation en « pas de sonde », pas de cra
   assert.equal(await probeAppendedOperations(lock, op(10)), 0);
 });
 
-// --- Journal circulaire ---------------------------------------------------------------
-// Le firmware borne son journal (plafond ≈ 4998 sur R6) puis réécrit sur des index bas.
-// La tête d'écriture est alors un recordNumber PETIT portant la date la PLUS récente,
-// tandis que les index hauts conservent des enregistrements périmés.
-
 /** Enregistrement daté explicitement, pour construire un anneau ayant fait un tour. */
 const dated = (recordNumber, operateDate, recordType = 7) => ({ recordNumber, recordType, operateDate });
 
 test('newestRecord: la tête est la date la plus récente, pas le plus grand index', () => {
   const lock = makeLock({
     records: [
-      dated(4997, 20260710120000), // pré-wrap : index haut, date ancienne
-      dated(369, 20260810090716),  // post-wrap : index bas, date récente
+      dated(4997, 20260710120000),
+      dated(369, 20260810090716),
       dated(365, 20260808194406)
     ]
   });
-  // L'index maximum du cache est 4997 (pré-wrap) : c'est précisément ce qu'il ne faut
-  // PAS prendre comme ancre.
   assert.equal(newestRecord(lock).recordNumber, 369);
   assert.equal(newestRecord({ operationLog: [] }), null);
   assert.equal(newestRecord(null), null);
 });
 
 test('wrap: la sonde repart de la tête d\'écriture et capte les opérations réécrites', async () => {
-  // Reproduit le blocage terrain : seuil bloqué sur #4997, opérations réelles écrites
-  // en #370+. Une sonde ancrée sur maxRecordNumber interrogerait 4998, 4999… à vide.
   const lock = makeLock({
     records: [dated(4997, 20260710120000), dated(369, 20260810090716)],
     appended: [dated(370, 20260810150356, 17), dated(371, 20260810150408, 30)]
@@ -189,11 +173,9 @@ test('wrap: la sonde repart de la tête d\'écriture et capte les opérations r�
 });
 
 test('wrap: un enregistrement périmé au-delà de la tête compte comme une sonde vide', async () => {
-  // #370 existe toujours dans l'anneau mais date d'avant le tour : il ne doit ni être
-  // retenu comme nouveau, ni faire avancer la tête.
   const lock = makeLock({
     records: [dated(4997, 20260710120000), dated(369, 20260810090716)],
-    appended: [dated(370, 20260709080000)] // périmé
+    appended: [dated(370, 20260709080000)]
   });
 
   await readOperationLogIncremental(lock);
@@ -204,8 +186,6 @@ test('wrap: un enregistrement périmé au-delà de la tête compte comme une son
 });
 
 test('wrap: le pointeur de séquence en arrière du firmware est suivi une seule fois', async () => {
-  // Fin d'anneau : le firmware réémet l'enregistrement d'init avec nextSeq=2. On reprend
-  // là où il pointe pour retrouver la zone réécrite, sans jamais boucler.
   const lock = makeLock({ records: [dated(4997, 20260710120000)] });
   const fresh = dated(3, 20260810150356, 17);
   lock.probeOperationLog = async (sequence) => {
@@ -219,11 +199,8 @@ test('wrap: le pointeur de séquence en arrière du firmware est suivi une seule
 
   assert.deepEqual(lock.reads.slice(0, 3), [4998, 2, 3], 'reprise sur le pointeur firmware');
   assert.equal(lock.operationLog[3].operateDate, 20260810150356);
-  // Une seule reprise : la suite est strictement séquentielle jusqu'à épuisement.
   assert.deepEqual(lock.reads.slice(3), [4, 5, 6, 7, 8]);
 });
-
-// --- selectNewOperations --------------------------------------------------------------
 
 test('selectNewOperations: nouveauté jugée sur la date, recordNumber en départage', () => {
   const operations = [
@@ -251,8 +228,6 @@ test('selectNewOperations: à date égale, seul un recordNumber supérieur est n
 });
 
 test('selectNewOperations: seuil numérique bloqué en fin d\'anneau — réalignement', () => {
-  // Situation terrain : seuil figé sur #4997 alors que la tête est retombée sur #369.
-  // Sans réalignement, l'opération #370 de 15:03 resterait invisible à vie.
   const operations = [
     dated(369, 20260810090716),
     dated(370, 20260810150356, 17),
@@ -269,8 +244,6 @@ test('selectNewOperations: seuil numérique bloqué en fin d\'anneau — réalig
 });
 
 test('selectNewOperations: amorçage depuis un seuil hérité purement numérique', () => {
-  // Montée de version : lastDate absent, seul lastRecord existe. Le cache entier ne doit
-  // pas être considéré comme neuf — la date de la tête sert de point de départ.
   const operations = [
     dated(365, 20260808194406),
     dated(369, 20260810090716),
@@ -296,8 +269,6 @@ test('selectNewOperations: sans réalignement, les seuils sont conservés tels q
 });
 
 test('selectNewOperations: un backfill d\'enregistrements anciens n\'est jamais « neuf »', () => {
-  // Les index hauts rapatriés par la sonde/backfill portent des dates antérieures :
-  // les émettre déclencherait des milliers d'évènements HA périmés.
   const operations = [dated(369, 20260810090716), dated(4500, 20260601080000)];
   const result = selectNewOperations(operations, dated(369, 20260810090716), {
     lastRecord: 369,

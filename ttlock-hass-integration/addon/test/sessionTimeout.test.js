@@ -2,8 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 
-// Même substitution du SDK que lockCommands.test.js : manager.js charge sinon le binding
-// noble natif.
 const sdkStub = `
   import { EventEmitter } from 'node:events';
   export class TTLockClient extends EventEmitter {}
