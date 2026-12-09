@@ -31,7 +31,7 @@
 
 | Add-on | Version | Description | Architectures |
 |---|---|---|---|
-| [**TTLock**](./ttlock-hass-integration) | `3.1.12` | Intégration des serrures connectées TTLock via BLE, **sans cloud**. | amd64, armv7, armhf, i386, aarch64 |
+| [**TTLock**](./ttlock-hass-integration) | `3.1.13` | Intégration des serrures connectées TTLock via BLE, **sans cloud**. | amd64, armv7, armhf, i386, aarch64 |
 | [**Bluetooth Audio Manager**](./ha-bluetooth-audio-manager) | `3.3.11` | Gestion des périphériques audio Bluetooth (A2DP) avec appairage persistant et reconnexion automatique. | aarch64, amd64, armv7, armhf |
 
 ---
