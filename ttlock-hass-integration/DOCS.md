@@ -56,10 +56,12 @@ the lock's battery pays for.
 `status_check_cooldown` is a separate, lighter check: when the lock's advertisement can no
 longer vouch for the locked/unlocked state (e.g. after a door-sensor-triggered auto-lock,
 where the advertising bit that reliably signals "unlocked" simply clears without confirming
-a real re-lock), the addon opens a short BLE connection just to confirm the actual state —
-it does not read the operation log. This is what keeps the `lock` entity's locked/unlocked
-state accurate within a few seconds even when `oplog_cooldown` is still high; the operation
-detail (who/what triggered it) still follows on the normal `oplog_cooldown` cadence.
+a real re-lock), the addon opens a short BLE connection to confirm the actual state. This is
+what keeps the `lock` entity's locked/unlocked state accurate within a few seconds even when
+`oplog_cooldown` is still high. When the lock also advertises new events, the operation log
+is read on that same connection, so the operation detail (who/what triggered it) arrives
+with the re-lock instead of waiting for `oplog_cooldown` to expire — without an extra BLE
+connection.
 
 This check runs off every raw BLE advertisement, so `status_check_cooldown` is the single
 knob that sets how fast a re-lock reaches Home Assistant. Lower it for a snappier `locked`

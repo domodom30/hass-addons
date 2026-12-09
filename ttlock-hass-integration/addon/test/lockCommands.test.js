@@ -170,6 +170,97 @@ test('vérification d’état : un connect raté arme quand même le cooldown (p
   assert.equal(lock._statusCheckFailCount, 1);
 });
 
+/**
+ * Serrure en attente de vérification d'état (bit isUnlock retombé) avec un journal factice.
+ * `newOps` sont ajoutées au journal à la lecture.
+ */
+function makeStatusCheckLock(address, { newEvents = true, newOps = [] } = {}) {
+  const { lock } = makeLock(address);
+  const calls = [];
+  lock.statusUnverified = true;
+  lock.newEvents = newEvents;
+  lock.hasNewEvents = () => lock.newEvents;
+  lock.operationLog = [];
+  lock.getLockStatus = async () => {
+    calls.push('status');
+    lock.statusUnverified = false;
+    return LOCKED;
+  };
+  lock.getOperationLog = async () => {
+    calls.push('oplog');
+    lock.adminAuth = true;
+    for (const op of newOps) lock.operationLog[op.recordNumber] = op;
+    return lock.operationLog;
+  };
+  return { lock, calls };
+}
+
+test('vérification d’état : le journal est lu sur la même connexion malgré oplog_cooldown', async () => {
+  const { lock, calls } = makeStatusCheckLock('AA:00:00:00:00:21', {
+    newOps: [{ recordNumber: 9001, recordType: 17, operateDate: 20991231235900 }]
+  });
+  manager.pairedLocks.set(lock.getAddress(), lock);
+  lock._lastOperationLogFetch = Date.now();
+  const emitted = [];
+  manager.on('lockOperation', (l, op) => emitted.push(`op:${op.recordNumber}`));
+  manager.on('lockStateUpdated', () => emitted.push('state'));
+
+  await manager._handleStatusUnverified(lock);
+
+  assert.equal(lock.connectCalls.length, 1);
+  assert.deepEqual(calls, ['status', 'oplog']);
+  assert.deepEqual(emitted, ['op:9001', 'state']);
+  assert.equal(lock.newEvents, false);
+  assert.equal(lock.statusUnverified, false);
+  assert.equal(lock.isConnected(), false);
+});
+
+test('vérification d’état : sans nouvel événement signalé, seul l’état est lu', async () => {
+  const { lock, calls } = makeStatusCheckLock('AA:00:00:00:00:22', { newEvents: false });
+  manager.pairedLocks.set(lock.getAddress(), lock);
+
+  await manager._handleStatusUnverified(lock);
+
+  assert.deepEqual(calls, ['status']);
+});
+
+test('vérification d’état : la fenêtre de back-off newEvents est respectée', async () => {
+  const { lock, calls } = makeStatusCheckLock('AA:00:00:00:00:23');
+  manager.pairedLocks.set(lock.getAddress(), lock);
+  lock._newEventsCooldownUntil = Date.now() + 60 * 1000;
+
+  await manager._handleStatusUnverified(lock);
+
+  assert.deepEqual(calls, ['status']);
+  assert.equal(lock.newEvents, true);
+});
+
+test('vérification d’état : un journal illisible n’empêche pas la confirmation de l’état', async () => {
+  const { lock, calls } = makeStatusCheckLock('AA:00:00:00:00:24');
+  manager.pairedLocks.set(lock.getAddress(), lock);
+  let statusCalls = 0;
+  lock.getLockStatus = async () => {
+    calls.push('status');
+    if (++statusCalls === 1) throw new Error('Failed search status response');
+    lock.statusUnverified = false;
+    return LOCKED;
+  };
+  lock.getOperationLog = async () => {
+    calls.push('oplog');
+    throw new Error('BLE read failed');
+  };
+  const states = [];
+  manager.on('lockStateUpdated', () => states.push('state'));
+
+  await manager._handleStatusUnverified(lock);
+
+  assert.deepEqual(calls, ['status', 'oplog', 'status']);
+  assert.deepEqual(states, ['state']);
+  assert.equal(lock.statusUnverified, false);
+  assert.equal(lock._newEventsFailCount, 1);
+  clearTimeout(lock._newEventsResetTimer);
+});
+
 test('lecture du journal : l’état live est lu avant le journal, pendant que la session vit', async () => {
   const { lock } = makeLock('AA:00:00:00:00:06');
   manager.pairedLocks.set(lock.getAddress(), lock);

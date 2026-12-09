@@ -1,6 +1,19 @@
 # Changelog
 
 
+## [3.1.13] — 2026-12-09
+
+### ⚡ Improved
+
+- **Operation log delivered with the re-lock**: when the lock re-locks (button,
+  door sensor or auto lock), the add-on already connects to confirm the state.
+  If the lock advertises new events, the operation log is now read on that same
+  connection instead of waiting for `oplog_cooldown` (60 s by default). With two
+  openings less than a minute apart, who opened and how (card, fingerprint, code,
+  button) now reaches Home Assistant a few seconds after the re-lock instead of up
+  to about 80 s later. No extra BLE connection is made; the failure and
+  empty-read back-offs still apply, and a pending user command takes priority.
+
 ## [3.1.12] — 2026-12-09
 
 ### 🐛 Fixed

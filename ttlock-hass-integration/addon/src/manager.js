@@ -2394,25 +2394,7 @@ class Manager extends EventEmitter {
         return;
       }
       const oplogOk = await this._processOperationLog(lock);
-      if (oplogOk) {
-        lock._newEventsFailCount = 0;
-        lock._newEventsCooldownUntil = 0;
-        const EMPTY_MAX = 5;
-        if (lock._lastOplogNewCount > 0) {
-          lock._newEventsEmptyCount = 0;
-        } else {
-          lock._newEventsEmptyCount = (lock._newEventsEmptyCount || 0) + 1;
-          if (lock._newEventsEmptyCount >= EMPTY_MAX) {
-            this._openNewEventsCooldown(
-              lock,
-              lock._newEventsEmptyCount - EMPTY_MAX + 1,
-              `${lock._newEventsEmptyCount} lectures sans nouvelle opération`
-            );
-          }
-        }
-      } else {
-        this._scheduleNewEventsBackoff(lock);
-      }
+      this._applyNewEventsOutcome(lock, oplogOk);
     } catch (error) {
       console.error('_onLockUpdated connect/process error:', error.message);
       this._scheduleNewEventsBackoff(lock);
@@ -2425,6 +2407,51 @@ class Manager extends EventEmitter {
         this.client.startMonitor();
       }
     }
+  }
+
+  /**
+   * Met à jour les compteurs du cycle newEvents après une lecture automatique du journal :
+   * remise à zéro du back-off d'échec en cas de succès, comptage des lectures vides
+   * (cooldown progressif au-delà de EMPTY_MAX), back-off d'échec sinon.
+   * @param {import('ttlock-sdk-js').TTLock} lock
+   * @param {boolean} oplogOk résultat de _processOperationLog
+   */
+  _applyNewEventsOutcome(lock, oplogOk) {
+    if (!oplogOk) {
+      this._scheduleNewEventsBackoff(lock);
+      return;
+    }
+    lock._newEventsFailCount = 0;
+    lock._newEventsCooldownUntil = 0;
+    const EMPTY_MAX = 5;
+    if (lock._lastOplogNewCount > 0) {
+      lock._newEventsEmptyCount = 0;
+    } else {
+      lock._newEventsEmptyCount = (lock._newEventsEmptyCount || 0) + 1;
+      if (lock._newEventsEmptyCount >= EMPTY_MAX) {
+        this._openNewEventsCooldown(
+          lock,
+          lock._newEventsEmptyCount - EMPTY_MAX + 1,
+          `${lock._newEventsEmptyCount} lectures sans nouvelle opération`
+        );
+      }
+    }
+  }
+
+  /**
+   * Indique si la vérification d'état peut lire le journal sur sa propre connexion.
+   * La connexion est déjà établie : le délai `oplog_cooldown` (qui espace les connexions)
+   * ne s'applique pas. On respecte en revanche la fenêtre de back-off (échecs ou lectures
+   * vides répétées) et on cède la place à une commande utilisateur en attente.
+   * @param {import('ttlock-sdk-js').TTLock} lock
+   * @returns {boolean}
+   */
+  _shouldReadOplogOnStatusCheck(lock) {
+    if (typeof lock.hasNewEvents !== 'function' || !lock.hasNewEvents()) return false;
+    if (lock._processingOperationLog || lock._manualOplogRunning) return false;
+    if (this._userOpsWaiting > 0) return false;
+    if (lock._newEventsCooldownUntil && Date.now() < lock._newEventsCooldownUntil) return false;
+    return true;
   }
 
   /**
@@ -2531,11 +2558,12 @@ class Manager extends EventEmitter {
    * émettre paramsChanged.lockedStatus. Seule une connexion BLE active confirme l'état
    * réel (onConnected appelle searchBycicleStatusCommand quand statusUnverified est vrai).
    *
-   * Ce chemin est volontairement découplé de _handleNewEventsUpdate/oplog_cooldown : il ne
-   * lit pas le journal d'opérations, seulement l'état verrouillé/déverrouillé, avec son
-   * propre cooldown plus court (`status_check_cooldown`, défaut 10 s) que celui de l'oplog
-   * complet (`oplog_cooldown`, défaut 60 s). Le détail de l'opération (last_operation/
-   * last_access) continue d'arriver via le cycle oplog normal.
+   * Ce chemin est découplé de _handleNewEventsUpdate/oplog_cooldown : il a son propre
+   * cooldown plus court (`status_check_cooldown`, défaut 10 s) que celui de l'oplog
+   * complet (`oplog_cooldown`, défaut 60 s). Si la serrure signale de nouveaux événements,
+   * le journal est lu sur cette même connexion (voir _shouldReadOplogOnStatusCheck) : le
+   * détail de l'opération (last_operation/last_access) arrive avec la confirmation d'état
+   * au lieu d'attendre la fin de `oplog_cooldown`, sans connexion BLE supplémentaire.
    * @param {import('ttlock-sdk-js').TTLock} lock
    */
   async _handleStatusUnverified(lock) {
@@ -2572,7 +2600,15 @@ class Manager extends EventEmitter {
       }
       lock._statusCheckFailCount = 0;
       weConnected = true;
-      await lock.getLockStatus(true);
+      let statusRead = false;
+      if (this._shouldReadOplogOnStatusCheck(lock)) {
+        const oplogOk = await this._processOperationLog(lock);
+        this._applyNewEventsOutcome(lock, oplogOk);
+        statusRead = oplogOk && !lock.statusUnverified;
+      }
+      if (!statusRead && lock.isConnected()) {
+        await lock.getLockStatus(true);
+      }
       this.emit('lockStateUpdated', lock);
     } catch (error) {
       console.error('_handleStatusUnverified error:', error.message);
