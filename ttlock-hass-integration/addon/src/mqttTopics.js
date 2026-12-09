@@ -251,8 +251,12 @@ export function buildLastOperationPayload(op) {
   };
 }
 
-/** recordType du journal signalant une anomalie du capteur de porte. */
-export const DOOR_SENSOR_FAULT_RECORD_TYPE = 46;
+/**
+ * recordType du journal comptabilisé par le capteur de diagnostic « door sensor faults » :
+ * 64 = alarme « porte non fermée » (table TTLock). Ce capteur comptait auparavant le type 46,
+ * qui est en réalité un déverrouillage par le bouton de la serrure (voir recordTypes.js).
+ */
+export const DOOR_SENSOR_FAULT_RECORD_TYPE = 64;
 
 /**
  * Résumé diagnostique des anomalies du capteur de porte présentes dans le journal.

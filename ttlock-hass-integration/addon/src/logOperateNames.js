@@ -4,6 +4,8 @@
  * UI over WebSocket) and mqttTopics.js (recordTypeName published on MQTT).
  */
 
+import { EN_NAME_OVERRIDES } from "./recordTypes.js";
+
 const FR_NAMES = {
   1: "Déverrouillage Bluetooth / réseau",
   4: "Déverrouillage par code",
@@ -44,15 +46,16 @@ const FR_NAMES = {
   39: "Échec du déverrouillage par carte IC : porte bloquée",
   40: "Échec du déverrouillage par empreinte digitale : porte bloquée",
   41: "Échec du déverrouillage par application : porte bloquée",
-  42: "Alarme anti-sabotage",
-  43: "Alarme de batterie faible",
-  44: "Alarme : porte déverrouillée",
-  45: "Alarme : porte ouverte",
-  46: "Anomalie du capteur de porte",
-  47: "Clavier verrouillé (trop de tentatives incorrectes)",
-  48: "Bouton de réinitialisation pressé",
+  42: "Courrier local reçu",
+  43: "Courrier d’une autre ville reçu",
+  44: "Alarme anti-sabotage",
+  45: "Verrouillage automatique",
+  46: "Déverrouillage par le bouton de la serrure",
+  47: "Verrouillage par le bouton de la serrure ou automatique",
+  48: "Système verrouillé (trop de tentatives incorrectes)",
   55: "Déverrouillage par porte-clés sans fil",
   56: "Clavier sans fil (batterie)",
+  64: "Alarme : porte non fermée",
   92: "Code administrateur modifié via le clavier",
   93: "Code administrateur défini via le clavier (initialisation)",
 };
@@ -64,5 +67,5 @@ const FR_NAMES = {
  */
 export function getRecordTypeName(recordType, lang, fallbackNames) {
   if (lang === "fr" && FR_NAMES[recordType]) return FR_NAMES[recordType];
-  return fallbackNames[recordType] ?? null;
+  return EN_NAME_OVERRIDES[recordType] ?? fallbackNames[recordType] ?? null;
 }
