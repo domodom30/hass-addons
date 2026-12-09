@@ -5,6 +5,7 @@ import { readOperationLogIncremental, selectNewOperations } from './oplog.js';
 import { latestOperation } from './mqttTopics.js';
 import { shouldForceMonitorRecovery, MONITOR_SILENCE_MS } from './monitorHealth.js';
 import { getRecordTypeName } from './logOperateNames.js';
+import { resolveCategory } from './recordTypes.js';
 import { TTLockClient, AudioManage, LockedStatus, LogOperateCategory, LogOperateNames } from '@domodom30/ttlock-sdk-js';
 
 const ScanType = Object.freeze({
@@ -1484,19 +1485,22 @@ class Manager extends EventEmitter {
     }
   }
 
+  /**
+   * Catégorie du SDK pour un recordType (avant les corrections de recordTypes.js).
+   * @param {number} recordType
+   * @returns {'LOCK'|'UNLOCK'|'FAILED'|'ALARM'|'OTHER'}
+   */
+  _sdkCategory(recordType) {
+    if (LogOperateCategory.LOCK.includes(recordType)) return 'LOCK';
+    if (LogOperateCategory.UNLOCK.includes(recordType)) return 'UNLOCK';
+    if (LogOperateCategory.FAILED.includes(recordType)) return 'FAILED';
+    if (LogOperateCategory.ALARM.includes(recordType)) return 'ALARM';
+    return 'OTHER';
+  }
+
   _enrichOperation(operation) {
     operation.recordTypeName = getRecordTypeName(operation.recordType, store.getLanguage(), LogOperateNames);
-    if (LogOperateCategory.LOCK.includes(operation.recordType)) {
-      operation.recordTypeCategory = 'LOCK';
-    } else if (LogOperateCategory.UNLOCK.includes(operation.recordType)) {
-      operation.recordTypeCategory = 'UNLOCK';
-    } else if (LogOperateCategory.FAILED.includes(operation.recordType)) {
-      operation.recordTypeCategory = 'FAILED';
-    } else if (LogOperateCategory.ALARM.includes(operation.recordType)) {
-      operation.recordTypeCategory = 'ALARM';
-    } else {
-      operation.recordTypeCategory = 'OTHER';
-    }
+    operation.recordTypeCategory = resolveCategory(operation.recordType, this._sdkCategory(operation.recordType));
     if (operation.password !== undefined) {
       if (LogOperateCategory.IC.includes(operation.recordType)) {
         operation.passwordName = store.getCardAlias(operation.password);
@@ -2692,9 +2696,10 @@ class Manager extends EventEmitter {
       if (newOps.length > 0) this.emit('operationLogUpdated', lock);
       let lastStatus = LockedStatus.UNKNOWN;
       for (let op of chronological) {
-        if (LogOperateCategory.UNLOCK.includes(op.recordType)) {
+        const category = resolveCategory(op.recordType, this._sdkCategory(op.recordType));
+        if (category === 'UNLOCK') {
           lastStatus = LockedStatus.UNLOCKED;
-        } else if (LogOperateCategory.LOCK.includes(op.recordType)) {
+        } else if (category === 'LOCK') {
           lastStatus = LockedStatus.LOCKED;
         }
       }

@@ -1,6 +1,25 @@
 # Changelog
 
 
+## [3.1.12] — 2026-12-09
+
+### 🐛 Fixed
+
+- **Button on the lock misreported as faults and alarms**: record types 42–48
+  were labelled with the wrong meaning. On a real lock, pressing the button
+  logs type 46 and re-locking logs type 47 (or type 30 when the door sensor
+  re-locks after the door closes), which were shown as "Door sensor anomaly" and
+  "Keyboard locked" and published as `alarm` events. They are now
+  "Unlock by the lock button" (`unlock`) and "Lock by the lock button /
+  automatic" (`lock`), following TTLock's record-type table; 45 is "Auto lock",
+  44 the tamper alarm and 48 "System locked". Corrections live in the add-on
+  (`recordTypes.js`), not in the SDK.
+- **"Last access"** now shows an unlock made with the lock's button (type 46).
+- **"Door sensor faults" diagnostic sensor** no longer counts button presses: it
+  now counts type 64 ("door left unclosed" alarm). The entity and its ID are
+  unchanged; the count restarts from the new definition.
+
+
 ## [3.1.11] — 2026-12-08
 
 ### 🔧 Changed
