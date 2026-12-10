@@ -322,7 +322,9 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Trigger a hardware reboot of the ESP32 gateway via its HTTPS /restart endpoint.
+   * Trigger a hardware reboot of the ESP32 gateway via its HTTPS /restart endpoint
+   * (POST + X-Gateway-Action header; gateway firmware older than this change
+   * only accepts GET and will answer 404).
    * The ESP32 cert is self-signed so certificate validation is disabled.
    * @returns {Promise<boolean>} true if the ESP32 acknowledged the reboot request
    */
@@ -335,9 +337,14 @@ class Manager extends EventEmitter {
         hostname: this.gateway_host,
         port: 443,
         path: '/restart',
-        method: 'GET',
+        // Gateway firmware requires POST + X-Gateway-Action (CSRF guard)
+        method: 'POST',
         rejectUnauthorized: false,
-        headers: { 'Authorization': `Basic ${auth}` },
+        headers: {
+          'Authorization': `Basic ${auth}`,
+          'X-Gateway-Action': '1',
+          'Content-Length': 0
+        },
         timeout: 10000
       };
       let settled = false;
