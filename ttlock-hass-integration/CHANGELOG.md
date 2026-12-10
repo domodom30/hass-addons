@@ -1,6 +1,40 @@
 # Changelog
 
 
+## [3.1.14] — 2026-12-10
+
+### 🔧 Changed
+
+- **"Restart ESP32 gateway" now uses `POST /restart`**: the add-on sends
+  `POST` with an `X-Gateway-Action: 1` header instead of `GET`. **Requires
+  esp32-ble-gateway firmware 1.5.0 or later**; update the add-on and the
+  gateway together. With an older firmware the gateway answers 404 and the
+  restart button reports a failure (nothing else in the add-on is affected).
+
+### 🔒 esp32-ble-gateway firmware 1.5.0
+
+- **Cross-site request protection on the gateway web interface**: every route
+  that changes state (`/config`, `/led2`, `/update`, `/update/prepare`,
+  `/restart`, `/factoryReset`) now only accepts `POST` with the
+  `X-Gateway-Action: 1` header, and answers 403 without it. Previously another
+  website could restart the gateway, wipe its settings, cut its Bluetooth or
+  change its configuration through the browser's saved login. `/restart`,
+  `/factoryReset` and `/update/prepare` no longer accept `GET`.
+- **Stuck BLE connections fixed**: with two locks, the connection counter could
+  wrap to 255 after a reconnect, which stopped scanning and blocked every new
+  connection until the gateway was rebooted.
+- **Crash fixes**: unknown characteristic UUIDs no longer crash the gateway, and
+  BLE values longer than 255 bytes are no longer truncated or frozen in a loop.
+- **Lower memory use**: scan results are no longer stored (they piled up during
+  continuous scanning), and the NimBLE configuration is now actually applied
+  (central/observer roles only, 3 connections).
+- **Faster failure feedback**: 3 connection attempts instead of 5 when a lock
+  does not answer.
+- **Faster web interface**: the page is revalidated with an ETag (304), TLS
+  sessions are reused, LED2 state comes with `GET /config` (one request on
+  load), and the page is about 8 % smaller.
+
+
 ## [3.1.13] — 2026-12-09
 
 ### ⚡ Improved
@@ -1197,7 +1231,7 @@
 ### ✨ Added
 
 - **"Restart ESP32 gateway" button** (`AppTopBar`)
-  - New `mdi-restart` button sends `GET https://gateway_host:443/restart` with Basic Auth; ESP32 executes `ESP.restart()` after 2 loop iterations
+  - New `mdi-restart` button sends `GET https://gateway_host:443/restart` with Basic Auth; ESP32 executes `ESP.restart()` after 2 loop iterations (`POST` since 3.1.14 / gateway firmware 1.5.0)
   - Uses `rejectUnauthorized: false` (self-signed cert on the ESP32 side)
   - Spinner covers only the HTTP phase (1-5s); gateway chip then displays the `disconnected → connecting → connected` cycle automatically
   - Error snackbar if the ESP32 is unreachable or credentials are incorrect
