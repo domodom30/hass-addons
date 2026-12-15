@@ -172,7 +172,7 @@ export default {
     },
     recentRows() {
       return this.recentActions.map(op => {
-        const meta = operationMeta(op.recordTypeCategory)
+        const meta = operationMeta(op.recordTypeCategory, op.recordType)
         const m = operationMoment(op)
         return {
           key: `${op.lockAddress}-${op.recordNumber}-${op.operateDate}`,
