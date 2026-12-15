@@ -1,6 +1,17 @@
 # Changelog
 
 
+## [3.1.17] — 2026-12-15
+
+### ✨ Improved
+
+- **Operation colors and icons by method**: in Home and Activity, an access
+  (IC card, passcode, fingerprint, lock button, app, remote, mechanical key)
+  is now shown in the theme's primary color with an icon for the method.
+  Door-sensor events use door icons: door opened in orange, door closed in
+  green. Auto lock gets its own icon, and "other" events are now grey.
+  Alarms and failures stay red.
+
 ## [3.1.16] — 2026-12-15
 
 ### 🔧 Changed

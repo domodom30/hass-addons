@@ -244,7 +244,7 @@ export default {
         .filter(op => this.filter === "ALL" || op.recordTypeCategory === this.filter)
         .filter(op => this.inDateRange(op.operateDate))
         .map(op => {
-          const meta = operationMeta(op.recordTypeCategory)
+          const meta = operationMeta(op.recordTypeCategory, op.recordType)
           const m = operationMoment(op)
           let credential = ""
           if (op.passwordName) credential = op.passwordName

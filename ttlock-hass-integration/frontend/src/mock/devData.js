@@ -46,15 +46,18 @@ function ago(minutesAgo) {
 function buildOperations(startRecord) {
   let n = startRecord;
   return [
-    { operateDate: ago(2), recordNumber: n++, recordTypeCategory: "UNLOCK", recordTypeName: "Déverrouillage via application" },
-    { operateDate: ago(18), recordNumber: n++, recordTypeCategory: "UNLOCK", recordTypeName: "Déverrouillage par code", passwordName: "Code Ménage", password: "1234" },
-    { operateDate: ago(45), recordNumber: n++, recordTypeCategory: "LOCK", recordTypeName: "Verrouillage via application" },
-    { operateDate: ago(90), recordNumber: n++, recordTypeCategory: "UNLOCK", recordTypeName: "Déverrouillage par badge", passwordName: "Badge Livreur" },
-    { operateDate: ago(140), recordNumber: n++, recordTypeCategory: "FAILED", recordTypeName: "Code incorrect", password: "0000" },
-    { operateDate: ago(220), recordNumber: n++, recordTypeCategory: "LOCK", recordTypeName: "Verrouillage automatique" },
-    { operateDate: ago(360), recordNumber: n++, recordTypeCategory: "ALARM", recordTypeName: "Alarme d'effraction" },
-    { operateDate: ago(500), recordNumber: n++, recordTypeCategory: "SYSTEM", recordTypeName: "Horloge synchronisée" },
-    { operateDate: ago(640), recordNumber: n++, recordTypeCategory: "UNLOCK", recordTypeName: "Déverrouillage par empreinte", passwordName: "Empreinte Papa" },
+    { operateDate: ago(1), recordNumber: n++, recordType: 30, recordTypeCategory: "LOCK", recordTypeName: "Porte fermée" },
+    { operateDate: ago(1), recordNumber: n++, recordType: 31, recordTypeCategory: "UNLOCK", recordTypeName: "Porte ouverte" },
+    { operateDate: ago(2), recordNumber: n++, recordType: 46, recordTypeCategory: "UNLOCK", recordTypeName: "Déverrouillage par le bouton de la serrure" },
+    { operateDate: ago(5), recordNumber: n++, recordType: 1, recordTypeCategory: "UNLOCK", recordTypeName: "Déverrouillage via application" },
+    { operateDate: ago(18), recordNumber: n++, recordType: 4, recordTypeCategory: "UNLOCK", recordTypeName: "Déverrouillage par code", passwordName: "Code Ménage", password: "1234" },
+    { operateDate: ago(45), recordNumber: n++, recordType: 26, recordTypeCategory: "LOCK", recordTypeName: "Verrouillage via application" },
+    { operateDate: ago(90), recordNumber: n++, recordType: 17, recordTypeCategory: "UNLOCK", recordTypeName: "Déverrouillage par badge", passwordName: "Badge Livreur" },
+    { operateDate: ago(140), recordNumber: n++, recordType: 7, recordTypeCategory: "FAILED", recordTypeName: "Code incorrect", password: "0000" },
+    { operateDate: ago(220), recordNumber: n++, recordType: 45, recordTypeCategory: "LOCK", recordTypeName: "Verrouillage automatique" },
+    { operateDate: ago(360), recordNumber: n++, recordType: 44, recordTypeCategory: "ALARM", recordTypeName: "Alarme d'effraction" },
+    { operateDate: ago(500), recordNumber: n++, recordType: 14, recordTypeCategory: "SYSTEM", recordTypeName: "Horloge synchronisée" },
+    { operateDate: ago(640), recordNumber: n++, recordType: 20, recordTypeCategory: "UNLOCK", recordTypeName: "Déverrouillage par empreinte", passwordName: "Empreinte Papa" },
   ];
 }
 
