@@ -1,6 +1,17 @@
 # Changelog
 
 
+## [3.1.15] — 2026-12-15
+
+### 🐛 Fixed
+
+- **Operations missing from the log**: when the lock sent several new records
+  in a single reply (for example unlock, door opened, door closed done in quick
+  succession), only the most recent one was kept and the others were dropped:
+  they never appeared in the log nor as `event` entities in Home Assistant.
+  Every record of the reply is now kept. Records already lost before this
+  version are not republished.
+
 ## [3.1.14] — 2026-12-10
 
 ### 🔧 Changed

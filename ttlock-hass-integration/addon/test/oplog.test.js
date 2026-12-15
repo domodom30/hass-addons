@@ -87,6 +87,31 @@ test('les enregistrements ajoutés sont captés et persistés', async () => {
   assert.ok(lock.emitted.includes('dataUpdated'), 'la persistance doit être déclenchée');
 });
 
+test('page de plusieurs enregistrements (plus récent d\'abord): aucun n\'est perdu', async () => {
+  // Cas réel du 14/12/2026 : tête #2619, la sonde de 2620 reçoit une page de 3
+  // enregistrements que le SDK numérote du plus récent au plus ancien (sequence-1-recordIndex).
+  // Avant correction, seul #2622 était gardé : la référence avançait sur lui et les deux
+  // autres, plus anciens, étaient rejetés.
+  const lock = makeLock({ records: [op(2619, 30)] });
+  const page = [op(2622, 30), op(2621, 31), op(2620, 46)];
+  lock.probeOperationLog = async (sequence) => {
+    lock.reads.push(sequence);
+    return sequence === 2620 ? { sequence: 2623, data: page } : { sequence, data: [] };
+  };
+
+  const result = await readOperationLogIncremental(lock);
+
+  assert.deepEqual(
+    result.operations.map((entry) => entry.recordNumber),
+    [2619, 2620, 2621, 2622]
+  );
+  const { newOps } = selectNewOperations(result.operations, result.head, {
+    lastRecord: 2619,
+    lastDate: op(2619).operateDate
+  });
+  assert.deepEqual(newOps.map((entry) => entry.recordNumber).sort(), [2620, 2621, 2622]);
+});
+
 test('wrap-around: un vieil enregistrement réémis compte comme une sonde vide', async () => {
   const lock = makeLock({ records: [op(10)], appended: [] });
   lock.probeOperationLog = async (sequence) => {

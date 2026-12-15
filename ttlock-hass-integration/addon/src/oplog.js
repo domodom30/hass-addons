@@ -92,10 +92,14 @@ export async function probeAppendedOperations(lock, head) {
       const response = await lock.probeOperationLog(sequence);
       if (response === null) break;
       nextSequence = response.sequence;
+      // Une page peut porter plusieurs enregistrements, du plus récent au plus ancien.
+      // Chacun est jugé contre la tête d'AVANT la page ; la tête n'avance qu'une fois la
+      // page traitée. Sinon, après le plus récent, les autres seraient rejetés et perdus.
+      const pageStart = cursor;
       for (const entry of response.data || []) {
-        if (entry && typeof entry.recordNumber === 'number' && isNewerOperation(entry, cursor)) {
+        if (entry && typeof entry.recordNumber === 'number' && isNewerOperation(entry, pageStart)) {
           lock.operationLog[entry.recordNumber] = entry;
-          cursor = entry;
+          if (isNewerOperation(entry, cursor)) cursor = entry;
           producedNewRecord = true;
           added++;
         }
