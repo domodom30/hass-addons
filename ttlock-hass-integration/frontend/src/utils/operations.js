@@ -10,7 +10,7 @@ const META = {
 const OTHER = { kind: "other", icon: "mdi-information-outline", color: "info", tagKey: "operations.typeOther" }
 
 /**
- * @param {string} category recordTypeCategory renvoyé par l'add-on
+ * @param {string} category recordTypeCategory sent by the add-on
  * @returns {{kind: string, icon: string, color: string, tagKey: string}}
  */
 export function operationMeta(category) {
@@ -18,7 +18,7 @@ export function operationMeta(category) {
 }
 
 /**
- * Date d'une opération (operateDate au format YYYYMMDDHHmmss, heure locale de la serrure).
+ * Operation date (operateDate as YYYYMMDDHHmmss, lock local time).
  * @param {{operateDate?: string|number}} op
  * @returns {import("moment").Moment}
  */

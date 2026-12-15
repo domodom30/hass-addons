@@ -62,7 +62,7 @@ html.ha-theme-sync .v-overlay__content > .v-card:not([class*="bg-"]) {
 }
 `;
 
-/** Racine du document Home Assistant parent, ou null hors Ingress. */
+/** Root of the parent Home Assistant document, or null outside Ingress. */
 function haRoot() {
   try {
     if (window.parent === window) return null;
@@ -74,7 +74,7 @@ function haRoot() {
 }
 
 let ctx;
-/** Couleur CSS quelconque → #rrggbb (alpha ignoré), ou null si ce n'est pas une couleur. */
+/** Any CSS color -> #rrggbb (alpha ignored), or null if it is not a color. */
 function toHex(value) {
   if (!value) return null;
   ctx ??= document.createElement("canvas").getContext("2d");
@@ -147,8 +147,8 @@ function apply(vuetify, root) {
 }
 
 /**
- * Démarre la synchronisation. Renvoie true si l'interface suit Home Assistant.
- * À appeler après app.use(vuetify).
+ * Start syncing. Returns true if the UI follows Home Assistant.
+ * Call after app.use(vuetify).
  */
 export function startHaThemeSync(vuetify) {
   const root = haRoot();

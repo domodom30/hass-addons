@@ -2,11 +2,11 @@ import { promises as fs } from 'node:fs';
 import { isPairedEntry } from './lockDataImport.js';
 
 /**
- * Retire le padding NUL des chaînes lues en GATT (ex. nom 2a00 : "R6_b89c5f\u0000\u0000…").
- * Le SDK fait un simple `Buffer.toString()`, donc les octets 0x00 de fin de la caractéristique
- * se retrouvent dans le nom affiché, MQTT et lockData.json.
+ * Strip NUL padding from GATT strings (e.g. name 2a00: "R6_b89c5f\u0000\u0000…").
+ * The SDK uses a plain `Buffer.toString()`, so trailing 0x00 bytes end up in the
+ * displayed name, MQTT and lockData.json.
  * @param {any} value
- * @returns {any} la chaîne nettoyée (undefined si vide), ou la valeur telle quelle si non-string
+ * @returns {any} cleaned string (undefined if empty), or the value unchanged if not a string
  */
 export function cleanBleString(value) {
   if (typeof value !== 'string') return value;
@@ -241,9 +241,9 @@ class Store {
 
   /**
    * Persist the operateDate (compact YYYYMMDDHHmmss) of the last operation already
-   * processed for a lock. C'est le critère de nouveauté PRINCIPAL : le journal firmware
-   * est circulaire, donc `recordNumber` finit par repartir sur des index bas et ne peut
-   * pas servir seul de seuil (cf. _processOperationLog). La date, elle, reste monotone.
+   * processed for a lock. This is the MAIN newness criterion: the firmware log is
+   * circular, so `recordNumber` wraps back to low values and cannot be the threshold
+   * alone (see _processOperationLog). The date stays monotonic.
    * @param {string} address Lock MAC address
    * @param {number} operateDate
    */
@@ -337,26 +337,24 @@ class Store {
   }
 
   /**
-   * Nombre maximum d'opérations conservées dans le journal persisté (les plus récentes).
-   * Le tableau en mémoire reste complet : cette borne ne s'applique qu'à l'écriture disque.
-   * Configurable via l'option addon `max_oplog` (env MAX_OPLOG) ; défaut 300.
+   * Maximum number of operations kept in the persisted log (most recent ones). Applies to
+   * the disk write only; the in-memory array stays complete. Set by the `max_oplog` option
+   * (env MAX_OPLOG); default 300.
    *
-   * Conséquence à garder en tête : le cache mémoire peut contenir des milliers d'entrées
-   * dont l'index maximum reste bloqué sur la fin de l'anneau firmware, alors que le
-   * journal relu du disque redémarre sur les seuls MAX_OPLOG plus récents. Aucune logique
-   * de nouveauté ne doit donc dépendre de `Math.max(recordNumber)` : c'est exactement ce
-   * qui rendait l'addon aveugle après un tour complet du journal circulaire (cf. oplog.js).
+   * The memory cache can hold thousands of entries whose max index sits at the end of the
+   * firmware ring, while the log reloaded from disk only has the MAX_OPLOG most recent.
+   * Newness must therefore never depend on `Math.max(recordNumber)`: that made the add-on
+   * blind after the circular log wrapped (see oplog.js).
    */
   static MAX_OPLOG = parseInt(process.env.MAX_OPLOG, 10) > 0 ? parseInt(process.env.MAX_OPLOG, 10) : 300;
 
   /**
-   * Densifie un journal d'opérations pour l'écriture disque : retire les trous/`null`
-   * (le SDK stocke operationLog comme un tableau creux indexé par recordNumber, donc
-   * JSON.stringify sème des `null` pour chaque recordNumber non lu), trie du plus récent
-   * au plus ancien (operateDate desc, puis recordNumber desc) et borne aux MAX_OPLOG
-   * entrées les plus récentes. Fonction pure — aucun effet de bord.
+   * Make an operation log dense for the disk write: drop holes/`null` (the SDK keeps a
+   * sparse array indexed by recordNumber, so JSON.stringify writes `null` for every
+   * unread record), sort newest first (operateDate desc, then recordNumber desc) and keep
+   * the MAX_OPLOG most recent. Pure function.
    * @param {Array} operationLog
-   * @returns {Array} tableau dense trié, borné à MAX_OPLOG
+   * @returns {Array} dense sorted array, capped at MAX_OPLOG
    */
   _denseOperationLog(operationLog) {
     return operationLog
@@ -369,11 +367,10 @@ class Store {
   }
 
   /**
-   * Reconstruit un tableau creux indexé par recordNumber à partir du journal dense lu
-   * du fichier. Le SDK dépend de cette indexation (`operationLog[recordNumber]`) pour son
-   * cache : sans elle, il re-scanne tout le journal au redémarrage. Les entrées sans
-   * recordNumber numérique sont ignorées. Une entrée sans operationLog valide est renvoyée
-   * telle quelle. Fonction pure — aucun effet de bord.
+   * Rebuild the sparse array indexed by recordNumber from the dense log read from disk.
+   * The SDK cache relies on `operationLog[recordNumber]`; without it, the SDK rescans the
+   * whole log on restart. Entries without a numeric recordNumber are skipped; an entry
+   * without a valid operationLog is returned unchanged. Pure function.
    * @param {any} entry
    * @returns {any}
    */
@@ -387,9 +384,9 @@ class Store {
   }
 
   /**
-   * Nettoie les chaînes de `deviceCache` (valeurs GATT statiques mises en cache par le SDK)
-   * de leur padding NUL. Les clés dont la valeur devient vide sont retirées. Renvoie
-   * l'entrée telle quelle si rien n'est à nettoyer. Fonction pure — aucun effet de bord.
+   * Strip NUL padding from `deviceCache` strings (static GATT values cached by the SDK).
+   * Keys left empty are removed; the entry is returned unchanged if nothing needs
+   * cleaning. Pure function.
    * @param {any} entry
    * @returns {any}
    */
@@ -407,9 +404,9 @@ class Store {
   }
 
   /**
-   * Vue sérialisable de lockData, identique à ce qui est écrit sur disque : operationLog
-   * densifié (aucun `null`, borné à MAX_OPLOG) et deviceCache sans padding NUL. Sert à
-   * l'écriture de lockData.json et à l'éditeur de configuration de l'interface.
+   * Serializable view of lockData, as written to disk: dense operationLog (no `null`,
+   * capped at MAX_OPLOG) and deviceCache without NUL padding. Used for lockData.json and
+   * the UI configuration editor.
    * In-memory lockData stays intact so the SDK's sequence-number tracking is unaffected.
    * @returns {Array}
    */

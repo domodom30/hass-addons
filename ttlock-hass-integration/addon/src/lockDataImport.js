@@ -1,23 +1,22 @@
 /**
- * Validation de l'import de configuration (lockData) depuis l'interface web.
+ * Validation of the lockData import from the web UI.
  *
- * L'import remplace TOUT lockData.json, qui porte les clés des serrures (aesKey, adminPs,
- * unlockKey). Sans contrôle, un JSON valide mais inattendu (`{}`, une entrée sans adresse,
- * un doublon) pouvait effacer ou corrompre ces clés — irrécupérables sans ré-appairage.
+ * The import replaces ALL of lockData.json, which holds the lock keys (aesKey, adminPs,
+ * unlockKey). Unchecked, a valid but unexpected JSON (`{}`, an entry without address, a
+ * duplicate) could wipe or corrupt them, and they cannot be recovered without re-pairing.
  *
- * Retirer une serrure par l'import reste autorisé (c'est le seul moyen d'oublier une
- * serrure injoignable, que « Désappairer » ne peut pas réinitialiser en BLE) ; les
- * serrures retirées sont renvoyées pour être journalisées.
+ * Removing a lock through the import stays allowed (it is the only way to forget an
+ * unreachable lock that "Unpair" cannot reset over BLE); removed locks are returned so
+ * they can be logged.
  *
- * Module pur (aucune dépendance) pour rester testable sans node_modules. Les messages
- * d'erreur ne citent jamais le contenu des entrées : ils remontent dans l'UI et les logs.
+ * Dependency-free so it can be tested without node_modules. Error messages never quote
+ * entry contents: they reach the UI and the logs.
  */
 
 const MAC_RE = /^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$/i;
 
 /**
- * Entrée porteuse d'identifiants complets (serrure appairée et utilisable).
- * Source unique, aussi utilisée par store.setLockData.
+ * Entry with complete credentials (paired, usable lock). Also used by store.setLockData.
  * @param {any} entry
  * @returns {boolean}
  */
@@ -27,10 +26,10 @@ export function isPairedEntry(entry) {
 }
 
 /**
- * @param {any} data contenu JSON déjà parsé de l'import
- * @param {any[]} [current] lockData actuel (store.getLockData())
+ * @param {any} data parsed JSON of the import
+ * @param {any[]} [current] current lockData (store.getLockData())
  * @returns {{ok: true, removed: string[]} | {ok: false, error: string}}
- *   removed : adresses des serrures appairées absentes de l'import
+ *   removed: addresses of paired locks missing from the import
  */
 export function validateLockDataImport(data, current = []) {
   if (!Array.isArray(data)) {

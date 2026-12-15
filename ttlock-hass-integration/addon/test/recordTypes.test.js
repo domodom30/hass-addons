@@ -5,8 +5,8 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// SDK factice reproduisant la classification (erronée) du SDK pour 42–48 : tous en ALARM.
-// 31/32 sont des « UNLOCK » côté SDK, 30 un « LOCK ».
+// Fake SDK reproducing the SDK's (wrong) classification of 42-48: all ALARM.
+// 31/32 are UNLOCK for the SDK, 30 is LOCK.
 const sdkStub = `
   import { EventEmitter } from 'node:events';
   export class TTLockClient extends EventEmitter {}

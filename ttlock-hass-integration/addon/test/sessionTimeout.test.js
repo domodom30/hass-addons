@@ -21,7 +21,7 @@ const loader = `
 register('data:text/javascript,' + encodeURIComponent(loader));
 const { withSessionTimeout } = await import('../src/manager.js');
 
-/** Serrure factice : seule la session (connected/disconnect) intéresse le helper. */
+/** Fake lock: the helper only cares about the session (connected/disconnect). */
 function fakeLock() {
   return {
     connected: true,

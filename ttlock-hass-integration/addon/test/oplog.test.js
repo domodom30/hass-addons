@@ -9,11 +9,10 @@ import {
 } from '../src/oplog.js';
 
 /**
- * Serrure factice reproduisant la surface du SDK utilisée par la lecture incrémentale.
- * `operationLog` est un tableau CREUX indexé par recordNumber, comme dans le SDK.
- * `reads` journalise toutes les séquences réellement demandées : c'est ce qui permet de
- * vérifier qu'aucune lecture ne repart sous le dernier record connu — le backfill du SDK,
- * cause de la boucle d'échec corrigée ici.
+ * Fake lock exposing the SDK surface used by the incremental read.
+ * `operationLog` is a SPARSE array indexed by recordNumber, as in the SDK.
+ * `reads` records every sequence actually requested, to check that no read goes below
+ * the last known record (the SDK backfill that caused the failure loop fixed here).
  */
 function makeLock(options = {}) {
   const {
@@ -88,10 +87,9 @@ test('les enregistrements ajoutés sont captés et persistés', async () => {
 });
 
 test('page de plusieurs enregistrements (plus récent d\'abord): aucun n\'est perdu', async () => {
-  // Cas réel du 14/12/2026 : tête #2619, la sonde de 2620 reçoit une page de 3
-  // enregistrements que le SDK numérote du plus récent au plus ancien (sequence-1-recordIndex).
-  // Avant correction, seul #2622 était gardé : la référence avançait sur lui et les deux
-  // autres, plus anciens, étaient rejetés.
+  // Real case (2026-12-14): head #2619, probing 2620 returns a 3-record page that the SDK
+  // numbers newest first (sequence-1-recordIndex). Before the fix only #2622 was kept: the
+  // reference moved to it and the two older records were rejected.
   const lock = makeLock({ records: [op(2619, 30)] });
   const page = [op(2622, 30), op(2621, 31), op(2620, 46)];
   lock.probeOperationLog = async (sequence) => {
@@ -166,7 +164,7 @@ test('SDK sans probeOperationLog: dégradation en « pas de sonde », pas de cra
   assert.equal(await probeAppendedOperations(lock, op(10)), 0);
 });
 
-/** Enregistrement daté explicitement, pour construire un anneau ayant fait un tour. */
+/** Record with an explicit date, to build a ring that has wrapped. */
 const dated = (recordNumber, operateDate, recordType = 7) => ({ recordNumber, recordType, operateDate });
 
 test('newestRecord: la tête est la date la plus récente, pas le plus grand index', () => {

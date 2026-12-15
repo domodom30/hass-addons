@@ -10,9 +10,8 @@ export LOCK_OFFLINE_TIMEOUT=$(bashio::config "lock_offline_timeout")
 export MAX_OPLOG=$(bashio::config "max_oplog")
 export OPLOG_COOLDOWN=$(bashio::config "oplog_cooldown")
 export STATUS_CHECK_COOLDOWN=$(bashio::config "status_check_cooldown")
-# Aligne l'horloge du process sur le fuseau de Home Assistant : la serrure enregistre
-# l'heure locale, donc les timestamps du journal reçoivent ainsi l'offset (DST-correct)
-# attendu par les capteurs HA device_class: timestamp.
+# Use Home Assistant's time zone: the lock records local time, so log timestamps get the
+# (DST-correct) offset expected by HA device_class: timestamp sensors.
 export TZ=$(bashio::info.timezone)
 export GATEWAY=$(bashio::config "gateway")
 export GATEWAY_HOST=$(bashio::config "gateway_host")
@@ -42,6 +41,6 @@ if $(bashio::config.true "gateway_debug"); then
 fi
 
 cd /app
-# exec : node remplace le shell et reçoit directement le SIGTERM du Supervisor
-# (sans exec, bash meurt sur le signal sans le transmettre → exit 143, pas d'arrêt propre).
+# exec: node replaces the shell and gets the Supervisor's SIGTERM directly
+# (without exec, bash dies on the signal without forwarding it: exit 143, no clean stop).
 exec node ./index.js

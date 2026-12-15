@@ -27,9 +27,9 @@ async function sleep(ms) {
 }
 
 /**
- * Option numérique d'environnement, avec défaut et plancher : `parseInt(...) || défaut`
- * remplaçait 0 par le défaut mais laissait passer une valeur négative (cooldowns désactivés
- * → tempête de reconnexions, timeout offline négatif → toutes les serrures offline).
+ * Numeric env option with default and floor. `parseInt(...) || default` replaced 0 with
+ * the default but let negative values through (cooldowns disabled -> reconnect storm,
+ * negative offline timeout -> every lock offline).
  * @param {string} name
  * @param {number} fallback
  * @param {number} min
@@ -54,22 +54,20 @@ function withTimeout(promise, ms, label) {
 }
 
 /**
- * Budgets des opérations d'identifiants et du reset, tenues sous le mutex radio global.
- * Filets de sécurité, volontairement larges : le SDK borne chaque commande (~10 s), mais
- * pas la séquence complète (login admin + commande(s) + pagination des listes). Couper une
- * écriture en cours rend son issue incertaine — le budget ne doit tomber que sur une
- * session réellement bloquée.
+ * Budgets for credential operations and reset, held under the global radio mutex.
+ * Deliberately generous safety nets: the SDK bounds each command (~10 s) but not the whole
+ * sequence (admin login + command(s) + list paging). Cutting a write makes its outcome
+ * uncertain, so the budget must only hit a session that is really stuck.
  */
 const CREDENTIAL_OP_TIMEOUT_MS = 90 * 1000;
-/** Enrôlement d'empreinte : plusieurs posés du doigt, jusqu'à ~10 s chacun côté SDK. */
+/** Fingerprint enrolment: several finger presses, up to ~10 s each in the SDK. */
 const FINGERPRINT_ENROL_TIMEOUT_MS = 150 * 1000;
 
 /**
- * Borne une opération BLE de session et, à l'échéance, coupe la session plutôt que de la
- * laisser vivre : sans déconnexion, la promesse du SDK continuerait après notre abandon et
- * entrerait en collision avec la session suivante (« Command already in progress »). Les
- * boucles du SDK sortent sur `!connected` ; la pause laisse ce retour se produire avant
- * qu'on rende la radio.
+ * Bound a BLE session operation and, on expiry, end the session instead of letting it
+ * live: without a disconnect, the SDK promise would carry on after we gave up and collide
+ * with the next session ("Command already in progress"). SDK loops exit on `!connected`;
+ * the pause lets that happen before the radio is released.
  * @param {import('ttlock-sdk-js').TTLock} lock
  * @param {Promise} promise
  * @param {number} ms
@@ -142,21 +140,21 @@ class Manager extends EventEmitter {
     /** @type {Map<string, Promise<any>>} In-flight unlockLock promises — coalesces duplicate concurrent requests */
     this._pendingUnlock = new Map();
     /**
-     * @type {Map<string, 'LOCK'|'UNLOCK'>} Dernière intention demandée par serrure. Une
-     * commande (ou sa relance) qui ne correspond plus à cette intention est abandonnée : sans
-     * cela, UNLOCK → LOCK → UNLOCK pouvait finir verrouillé (le second UNLOCK fusionné avec le
-     * premier, le LOCK exécuté en dernier), ou une relance d'UNLOCK passer après un LOCK.
+     * @type {Map<string, 'LOCK'|'UNLOCK'>} Last requested intent per lock. A command (or
+     * its retry) that no longer matches it is dropped; otherwise UNLOCK -> LOCK -> UNLOCK
+     * could end locked (second UNLOCK merged with the first, LOCK run last), or an UNLOCK
+     * retry could run after a LOCK.
      */
     this._desiredState = new Map();
     /**
-     * @type {number} Opérations utilisateur en attente de la radio. Les tâches de fond
-     * (lecture du journal, vérification d'état, connexion initiale) s'effacent quand il est
-     * non nul, au lieu de faire attendre un lock/unlock jusqu'à une minute derrière elles.
+     * @type {number} User operations waiting for the radio. Background tasks (log read,
+     * status check, initial connect) yield while it is non-zero, instead of making a
+     * lock/unlock wait up to a minute behind them.
      */
     this._userOpsWaiting = 0;
-    /** @type {Map<string, NodeJS.Timeout>} timers de vérification après auto-verrouillage */
+    /** @type {Map<string, NodeJS.Timeout>} post-auto-lock check timers */
     this._autoLockCheckTimers = new Map();
-    /** @type {number} epoch ms du dernier redémarrage automatique de l'ESP32 */
+    /** @type {number} epoch ms of the last automatic ESP32 restart */
     this._lastAutoEsp32RebootAt = 0;
     /** @type {'none'|'noble'} */
     this.gateway = 'none';
@@ -196,13 +194,13 @@ class Manager extends EventEmitter {
     /** @type {NodeJS.Timeout|undefined} periodic lock-reachability watchdog */
     this._lockOfflineWatchdog = undefined;
     /**
-     * @type {Map<string, number>} address → epoch ms du dernier événement `disconnected`
-     * traité. Une déconnexion en mode gateway remonte la chaîne
-     * NobleWebsocketBinding → NobleDevice → TTBluetoothDevice → TTLock, dont aucun maillon
-     * n'a de garde d'idempotence : le même événement arrive jusqu'à deux fois.
+     * @type {Map<string, number>} address -> epoch ms of the last handled `disconnected`
+     * event. In gateway mode a disconnect goes up NobleWebsocketBinding -> NobleDevice ->
+     * TTBluetoothDevice -> TTLock with no idempotence guard, so the same event can arrive
+     * twice.
      */
     this._lastDisconnectAt = new Map();
-    /** @type {number} epoch ms de la dernière reprise forcée du monitor (cf. _monitorLooksStale) */
+    /** @type {number} epoch ms of the last forced monitor restart (see _monitorLooksStale) */
     this._lastMonitorRecoveryAt = 0;
   }
 
@@ -445,7 +443,7 @@ class Manager extends EventEmitter {
    * startMonitor() at _onScanStopped/_onLockDisconnected) can leave the
    * monitor off even while the radio is available. A periodic check re-arms it
    * when the BLE path is idle, independently of the gateway reconnect fast path.
-   * Actif dans tous les modes : en BLE local, rien ne relançait un monitor arrêté.
+   * Active in every mode: with local BLE nothing restarted a stopped monitor.
    */
   _startMonitorWatchdog() {
     if (!this._gatewayWatchdogInterval) {
@@ -486,16 +484,15 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Le monitor se déclare-t-il actif alors qu'aucune publicité BLE n'arrive plus ?
+   * Does the monitor report itself active while no BLE advertisement arrives?
    *
-   * `isMonitoring()` ne dit pas si la radio écoute, seulement ce que le scanner croit de
-   * lui-même — et cette croyance survit à un transport mort. Les publicités reçues, elles,
-   * ne mentent pas : une serrure TTLock émet toutes les quelques secondes. Un silence
-   * prolongé alors qu'on se croit en écoute justifie de forcer un cycle stop/start, seul
-   * moyen de sortir d'un état où toutes les gardes d'idempotence sont trompées.
+   * `isMonitoring()` only says what the scanner believes, and that belief survives a dead
+   * transport. Advertisements do not lie: a TTLock advertises every few seconds. A long
+   * silence while "listening" justifies a forced stop/start, the only way out of a state
+   * where every idempotence guard is fooled.
    *
-   * Se déclenche bien avant le watchdog de disponibilité (15 min) pour que la réparation
-   * précède le passage des serrures en `offline`.
+   * Fires well before the availability watchdog (15 min) so the fix comes before locks
+   * go `offline`.
    * @returns {boolean}
    */
   _monitorLooksStale() {
@@ -516,21 +513,20 @@ class Manager extends EventEmitter {
     return stale;
   }
 
-  /** Fenêtre laissée à une reprise forcée pour produire une publicité BLE. */
+  /** Time given to a forced recovery to produce a BLE advertisement. */
   static get RECOVERY_VERIFY_MS() { return 30 * 1000; }
 
   /**
-   * Vérifier qu'une reprise forcée a réellement ramené du trafic BLE, et escalader sinon.
+   * Check that a forced recovery really brought BLE traffic back, and escalate otherwise.
    *
-   * `_ensureMonitoring` conclut au succès dès que `isMonitoring()` repasse à true — or c'est
-   * précisément le drapeau dont `monitorHealth` explique qu'il ment quand le transport est
-   * mort. La reprise se déclarait donc réussie (`Reconnecté — monitor BLE actif: true`) sans
-   * qu'aucune publicité ne revienne, et plus rien ne retentait avant l'expiration du cooldown.
+   * `_ensureMonitoring` reports success as soon as `isMonitoring()` is true again, which is
+   * exactly the flag monitorHealth says lies when the transport is dead. Recovery was thus
+   * reported as done (`Reconnecté — monitor BLE actif: true`) with no advertisement back,
+   * and nothing retried before the cooldown ended.
    *
-   * Seule preuve admissible, ici comme dans monitorHealth : la réception effective d'une
-   * publicité. À défaut, on remonte d'un cran — réouverture du websocket de la passerelle,
-   * qui reconstruit la pile côté SDK, là où un cycle stop/start de plus ne ferait que
-   * retomber sur le même état interne périmé.
+   * The only valid proof, as in monitorHealth, is a received advertisement. Otherwise go
+   * one step up: reopen the gateway websocket, which rebuilds the SDK stack, where another
+   * stop/start would land in the same stale state.
    */
   _verifyMonitorRecovery() {
     if (this._recoveryVerifyTimer) clearTimeout(this._recoveryVerifyTimer);
@@ -557,7 +553,7 @@ class Manager extends EventEmitter {
     }
   }
 
-  /** Horodatage du contact BLE le plus récent, toutes serrures confondues (0 si aucun). */
+  /** Time of the latest BLE contact, across all locks (0 if none). */
   _mostRecentLastSeen() {
     let mostRecent = 0;
     for (const timestamp of this._lastSeen.values()) {
@@ -567,12 +563,12 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Forcer la reconstruction du lien passerelle après une reprise inefficace.
+   * Force a rebuild of the gateway link after a failed recovery.
    *
-   * `reconnect()` de reconnecting-websocket ferme le socket courant et en rouvre un ; le
-   * handler 'open' déjà en place (cf. _attachGatewayWatchdog) rejoue alors
-   * _scheduleGatewayRecovery, donc le monitor est ré-armé sur une pile neuve. Sans effet en
-   * BLE local (pas de passerelle) : le cycle stop/start forcé du watchdog reste le seul levier.
+   * reconnecting-websocket's `reconnect()` closes and reopens the socket; the existing
+   * 'open' handler (see _attachGatewayWatchdog) then runs _scheduleGatewayRecovery, so the
+   * monitor is re-armed on a fresh stack. No effect with local BLE (no gateway): the
+   * watchdog's forced stop/start is then the only lever.
    */
   _escalateMonitorRecovery() {
     if (this.gateway !== 'noble') {
@@ -594,18 +590,17 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Débloque l'état interne du scanner noble avant une reprise forcée.
+   * Unstick the noble scanner state before a forced recovery.
    *
-   * `NobleScanner.startScan()` n'accepte de démarrer que depuis `scannerState`
-   * "unknown"/"stopped". Si un transport meurt sans émettre `poweredOff`, cet état reste
-   * figé sur "scanning" et tout `startMonitor()` ultérieur échoue silencieusement — y
-   * compris après que le manager a remis `client.monitoring`/`scanning` à zéro. Le
-   * remettre à "stopped" est le seul moyen de sortir de là sans redémarrer l'addon.
+   * `NobleScanner.startScan()` only starts from `scannerState` "unknown"/"stopped". If a
+   * transport dies without `poweredOff`, the state stays "scanning" and every later
+   * `startMonitor()` fails silently, even after the manager reset
+   * `client.monitoring`/`scanning`. Setting it to "stopped" is the only way out without
+   * restarting the add-on.
    *
-   * Couplage interne assumé, dans la même veine que l'escape hatch sur
-   * `client.monitoring` : entièrement feature-detected, dégrade en no-op si la forme du
-   * SDK change. À réserver au chemin forcé — en fonctionnement normal c'est le SDK qui
-   * doit gérer son état.
+   * Accepted internal coupling, like the `client.monitoring` escape hatch: fully
+   * feature-detected, a no-op if the SDK shape changes. Forced path only; in normal
+   * operation the SDK manages its own state.
    */
   _resetScannerState() {
     const scanner = this.client?.bleService?.scanner;
@@ -628,11 +623,10 @@ class Manager extends EventEmitter {
    * feature-detected (typeof guard) and degrades to a no-op if the SDK shape
    * changes — never a crash.
    *
-   * @param {boolean} [force] ignore le court-circuit `isMonitoring()`. À n'utiliser que
-   * lorsqu'un signal indépendant du SDK contredit cet état (cf. _monitorLooksStale) :
-   * sans cela, un scanner qui se déclare actif à tort ne serait jamais réparé, puisque
-   * c'est précisément cette valeur qui ment. Les gardes « radio occupée » restent
-   * actives dans tous les cas — on ne coupe jamais une opération BLE en cours.
+   * @param {boolean} [force] skip the `isMonitoring()` short-circuit. Only when a signal
+   * independent of the SDK contradicts it (see _monitorLooksStale): otherwise a scanner
+   * wrongly reporting itself active would never be fixed, since that value is what lies.
+   * "Radio busy" guards still apply: a running BLE operation is never cut.
    */
   async _ensureMonitoring(force = false) {
     if (this.gateway === 'noble' && this.gatewayStatus !== 'connected') return;
@@ -756,11 +750,11 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Point d'entrée commun de lockLock/unlockLock.
+   * Shared entry point of lockLock/unlockLock.
    *
-   * La dernière intention gagne (`_desiredState`) : une demande identique à une commande
-   * déjà en vol la rejoint, une demande opposée la rend obsolète — l'ancienne cesse ses
-   * relances et, si elle n'a pas encore obtenu la radio, ne s'exécute pas du tout.
+   * Last intent wins (`_desiredState`): a request matching a command in flight joins it,
+   * an opposite one makes it obsolete. The old one stops retrying and, if it has not got
+   * the radio yet, does not run at all.
    * @param {string} address
    * @param {'LOCK'|'UNLOCK'} target
    */
@@ -781,15 +775,15 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Exécute LOCK/UNLOCK avec une échéance globale et SANS relâcher la radio entre les
-   * tentatives (avant, une relance repassait en fin de file — derrière une commande opposée
-   * arrivée entre-temps, qu'elle venait alors défaire).
+   * Run LOCK/UNLOCK with an overall deadline and WITHOUT releasing the radio between
+   * attempts (a retry used to go back to the end of the queue, behind an opposite command
+   * that arrived meanwhile, which it then undid).
    *
-   * Pas de login admin préalable : lock()/unlock() du SDK négocient leur propre challenge
-   * (getPsFromLock). Le checkAdmin+checkRandom imposé avant coûtait deux allers-retours BLE
-   * (jusqu'à ~25 s en cas de non-réponse) et ses échecs déclenchaient des reconnexions
-   * inutiles. La dernière tentative repasse par le chemin complet (connect(false) + login
-   * admin) en filet de sécurité pour les firmwares qui l'exigeraient.
+   * No admin login first: the SDK's lock()/unlock() negotiate their own challenge
+   * (getPsFromLock). The forced checkAdmin+checkRandom cost two BLE round trips (up to
+   * ~25 s without an answer) and its failures caused needless reconnects. The last
+   * attempt goes through the full path (connect(false) + admin login) as a safety net for
+   * firmwares that would need it.
    * @param {string} address
    * @param {'LOCK'|'UNLOCK'} target
    */
@@ -853,7 +847,7 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * @returns {Promise<boolean>} true si la serrure a confirmé la commande
+   * @returns {Promise<boolean>} true if the lock confirmed the command
    */
   async _tryLockCommand(lock, address, target, attempt) {
     try {
@@ -870,10 +864,10 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Après un déverrouillage avec auto-verrouillage actif, le SDK ne signale jamais la
-   * refermeture : son timer est annulé par la déconnexion qui suit la commande. L'état HA
-   * restait donc « déverrouillé » jusqu'à ce que le bit d'advertisement retombe ET qu'un
-   * cycle de vérification passe. On programme une vérification juste après l'échéance.
+   * After an unlock with auto-lock on, the SDK never reports the re-lock: its timer is
+   * cancelled by the disconnect that follows the command. HA stayed "unlocked" until the
+   * advertisement bit dropped AND a check cycle ran. Schedule a check right after the
+   * auto-lock delay.
    * @param {import('ttlock-sdk-js').TTLock} lock
    */
   _scheduleAutoLockCheck(lock) {
@@ -1493,7 +1487,7 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Catégorie du SDK pour un recordType (avant les corrections de recordTypes.js).
+   * SDK category for a recordType (before the recordTypes.js fixes).
    * @param {number} recordType
    * @returns {'LOCK'|'UNLOCK'|'FAILED'|'ALARM'|'OTHER'}
    */
@@ -1519,9 +1513,9 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Journal en mémoire (cache SDK) d'une serrure appairée, enrichi comme
-   * getPersistedOperationLog. Plus frais que le journal persisté juste après une
-   * lecture : la persistance (dataUpdated → store.setLockData) peut ne pas être passée.
+   * In-memory log (SDK cache) of a paired lock, enriched like getPersistedOperationLog.
+   * Fresher than the persisted log right after a read: persistence
+   * (dataUpdated -> store.setLockData) may not have run yet.
    * @param {string} address
    * @returns {Array}
    */
@@ -1534,9 +1528,9 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Journal d'opérations persisté dans lockData.json, sans aucune connexion BLE.
-   * Cloné avant enrichissement pour ne pas polluer store.lockData (saveData()
-   * réécrirait sinon recordTypeName/recordTypeCategory/passwordName sur disque).
+   * Operation log persisted in lockData.json, without any BLE connection.
+   * Cloned before enrichment so store.lockData stays clean (saveData() would otherwise
+   * write recordTypeName/recordTypeCategory/passwordName to disk).
    * @param {string} address
    * @returns {Array}
    */
@@ -1786,8 +1780,8 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Nettoyage après un connect() abandonné par un timeout côté add-on : attend (borné) que
-   * le SDK sorte de son état `connecting`, puis coupe toute session ouverte entre-temps.
+   * Cleanup after a connect() abandoned by an add-on timeout: wait (bounded) for the SDK
+   * to leave its `connecting` state, then close any session opened meanwhile.
    * @param {import('ttlock-sdk-js').TTLock} lock
    */
   async _abandonConnect(lock) {
@@ -1821,11 +1815,10 @@ class Manager extends EventEmitter {
    *   firmware to disconnect immediately after the connect(false) handshake.
    */
   /**
-   * Prend la radio pour une opération utilisateur (tenue ensuite via _mutexReleases, rendue par
-   * _releaseMutex/_releaseConnect). Priorité utilisateur : les tâches de fond qui attendent la
-   * radio s'effacent, une lecture automatique du journal est écourtée (le probe s'arrête à la
-   * sonde suivante) et un rafraîchissement manuel du journal est interrompu — il pouvait
-   * tenir la radio près de deux minutes (lecture complète de plusieurs centaines d'entrées).
+   * Take the radio for a user operation (held via _mutexReleases, released by
+   * _releaseMutex/_releaseConnect). User first: background tasks waiting for the radio
+   * yield, an automatic log read is cut short (the probe stops at the next step) and a
+   * manual log refresh is aborted (it could hold the radio for almost two minutes).
    * @param {string} address
    */
   async _acquireUserRadio(address) {
@@ -2262,12 +2255,11 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Comptabilise un échec de connexion initiale. Après 3 échecs d'affilée en mode passerelle,
-   * redémarre l'ESP32 (au plus une fois toutes les 15 min) : c'est ce qui débloque une
-   * passerelle dont la pile BLE ne répond plus aux connexions alors que le WebSocket est
-   * vivant (observé : échecs en boucle jusqu'au redémarrage manuel). Après 8 échecs, la
-   * serrure sort de la file : les chemins pilotés par les publicités (journal, vérification
-   * d'état) et les commandes utilisateur la reconnecteront d'eux-mêmes.
+   * Count an initial connect failure. After 3 in a row in gateway mode, restart the ESP32
+   * (at most once every 15 min): this unsticks a gateway whose BLE stack stopped answering
+   * connects while its WebSocket is alive (seen: failures until a manual restart). After
+   * 8 failures the lock leaves the queue: advertisement-driven paths (log, status check)
+   * and user commands will reconnect it.
    * @param {import('ttlock-sdk-js').TTLock} lock
    */
   _onInitialConnectFailure(lock) {
@@ -2417,11 +2409,11 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Met à jour les compteurs du cycle newEvents après une lecture automatique du journal :
-   * remise à zéro du back-off d'échec en cas de succès, comptage des lectures vides
-   * (cooldown progressif au-delà de EMPTY_MAX), back-off d'échec sinon.
+   * Update the newEvents counters after an automatic log read: reset the failure back-off
+   * on success, count empty reads (growing cooldown past EMPTY_MAX), failure back-off
+   * otherwise.
    * @param {import('ttlock-sdk-js').TTLock} lock
-   * @param {boolean} oplogOk résultat de _processOperationLog
+   * @param {boolean} oplogOk result of _processOperationLog
    */
   _applyNewEventsOutcome(lock, oplogOk) {
     if (!oplogOk) {
@@ -2446,10 +2438,9 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Indique si la vérification d'état peut lire le journal sur sa propre connexion.
-   * La connexion est déjà établie : le délai `oplog_cooldown` (qui espace les connexions)
-   * ne s'applique pas. On respecte en revanche la fenêtre de back-off (échecs ou lectures
-   * vides répétées) et on cède la place à une commande utilisateur en attente.
+   * Whether the status check may read the log on its own connection. The connection is
+   * already open, so `oplog_cooldown` (which spaces connects) does not apply; the back-off
+   * window (failures or repeated empty reads) does, and a pending user command goes first.
    * @param {import('ttlock-sdk-js').TTLock} lock
    * @returns {boolean}
    */
@@ -2462,17 +2453,16 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Contournement pour le SDK ≤ 0.8.1 en mode gateway : NobleWebsocketBinding n'implémente
-   * pas cancelConnect(). Quand un connect n'obtient pas de réponse de l'ESP32 dans les 10 s,
-   * NobleDevice appelle peripheral.cancelConnect() → noble appelle bindings.cancelConnect()
-   * → TypeError avalé, et le drapeau `connecting` de la liaison reste à true. Tous les
-   * connect() suivants sont alors ignorés par la liaison (rien n'est envoyé au gateway) et
-   * échouent en silence au bout de 10 s — des heures d'« échec #N » jusqu'à ce que l'ESP32
-   * émette de lui-même un connect/disconnect pour cette serrure.
-   * On remet l'état de la liaison à zéro et on demande au gateway d'abandonner la tentative.
-   * Sans effet dès que le SDK fournit cancelConnect().
+   * Workaround for SDK <= 0.8.1 in gateway mode: NobleWebsocketBinding has no
+   * cancelConnect(). When a connect gets no ESP32 answer within 10 s, NobleDevice calls
+   * peripheral.cancelConnect() -> noble calls bindings.cancelConnect() -> swallowed
+   * TypeError, and the binding's `connecting` flag stays true. Every later connect() is
+   * then ignored by the binding (nothing sent to the gateway) and silently fails after
+   * 10 s, for hours, until the ESP32 itself emits a connect/disconnect for that lock.
+   * Reset the binding state and ask the gateway to drop the attempt.
+   * No effect once the SDK provides cancelConnect().
    * @param {import('ttlock-sdk-js').TTLock} lock
-   * @returns {boolean} true si un état bloqué a été débloqué
+   * @returns {boolean} true if a stuck state was cleared
    */
   _resetGatewayConnectState(lock) {
     if (this.gateway !== 'noble') return false;
@@ -2512,13 +2502,13 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Ouvre la fenêtre de cooldown newEvents, avec back-off exponentiel indexé sur `attempt`.
-   * Partagé par le circuit-breaker d'échec (_scheduleNewEventsBackoff) et par la protection
-   * contre les lectures vides répétées (_handleNewEventsUpdate) : dans les deux cas il faut
-   * espacer les reconnexions sans jamais mettre lock.newEvents à false immédiatement.
+   * Open the newEvents cooldown window, with exponential back-off on `attempt`. Shared by
+   * the failure circuit breaker (_scheduleNewEventsBackoff) and the repeated-empty-reads
+   * guard (_handleNewEventsUpdate): both must space reconnects without ever setting
+   * lock.newEvents to false right away.
    * @param {import('ttlock-sdk-js').TTLock} lock
-   * @param {number} attempt rang de la tentative (1 = premier back-off)
-   * @param {string} reason libellé affiché dans le log
+   * @param {number} attempt attempt number (1 = first back-off)
+   * @param {string} reason label shown in the log
    */
   _openNewEventsCooldown(lock, attempt, reason) {
     const BASE_MS = 15 * 1000;
@@ -2540,14 +2530,13 @@ class Manager extends EventEmitter {
 
   /**
    * Handle the lockedStatus branch of _onLockUpdated.
-   * Emits lockStateUpdated (état seul, sans last_operation) basé sur le statut
-   * mis à jour par le SDK depuis l'advertisement BLE.
+   * Emits lockStateUpdated (state only, no last_operation) from the status the SDK
+   * updated from the BLE advertisement.
    *
-   * On utilise un événement dédié `lockStateUpdated` (et non `lockLock`/`lockUnlock`) pour
-   * éviter de publier des données `last_operation` périmées : le journal opérationnel n'a
-   * pas encore été lu à cet instant (la connexion BLE est en cours dans _handleNewEventsUpdate).
-   * Les événements `lockLock`/`lockUnlock` restent émis depuis _processOperationLog, après
-   * lecture complète du log, ce qui déclenche la publication de last_operation/last_access.
+   * A dedicated `lockStateUpdated` event (not `lockLock`/`lockUnlock`) avoids publishing
+   * stale `last_operation` data: the log has not been read yet (the BLE connection is in
+   * progress in _handleNewEventsUpdate). `lockLock`/`lockUnlock` are still emitted from
+   * _processOperationLog after the log read, which publishes last_operation/last_access.
    * @param {import('ttlock-sdk-js').TTLock} lock
    */
   async _handleLockedStatusUpdate(lock) {
@@ -2558,19 +2547,17 @@ class Manager extends EventEmitter {
   }
 
   /**
-   * Vérification rapide et découplée de l'état verrouillé/déverrouillé, pour le cas où
-   * le bit `isUnlock` de l'advertisement retombe (ex. verrouillage déclenché par le
-   * capteur de porte) : le SDK ne peut alors pas fiabiliser lockedStatus depuis le cache
-   * (voir TTLockApi.updateFromTTDevice) et positionne `statusUnverified=true` sans
-   * émettre paramsChanged.lockedStatus. Seule une connexion BLE active confirme l'état
-   * réel (onConnected appelle searchBycicleStatusCommand quand statusUnverified est vrai).
+   * Fast, separate lock/unlock state check for when the advertisement `isUnlock` bit drops
+   * (e.g. locking triggered by the door sensor): the SDK cannot trust lockedStatus from
+   * the cache (see TTLockApi.updateFromTTDevice) and sets `statusUnverified=true` without
+   * emitting paramsChanged.lockedStatus. Only a live BLE connection confirms the real
+   * state (onConnected calls searchBycicleStatusCommand when statusUnverified is true).
    *
-   * Ce chemin est découplé de _handleNewEventsUpdate/oplog_cooldown : il a son propre
-   * cooldown plus court (`status_check_cooldown`, défaut 10 s) que celui de l'oplog
-   * complet (`oplog_cooldown`, défaut 60 s). Si la serrure signale de nouveaux événements,
-   * le journal est lu sur cette même connexion (voir _shouldReadOplogOnStatusCheck) : le
-   * détail de l'opération (last_operation/last_access) arrive avec la confirmation d'état
-   * au lieu d'attendre la fin de `oplog_cooldown`, sans connexion BLE supplémentaire.
+   * Separate from _handleNewEventsUpdate/oplog_cooldown, with its own shorter cooldown
+   * (`status_check_cooldown`, default 10 s, vs `oplog_cooldown`, default 60 s). If the
+   * lock reports new events, the log is read on the same connection (see
+   * _shouldReadOplogOnStatusCheck), so last_operation/last_access arrive with the state
+   * confirmation instead of after `oplog_cooldown`, with no extra BLE connection.
    * @param {import('ttlock-sdk-js').TTLock} lock
    */
   async _handleStatusUnverified(lock) {

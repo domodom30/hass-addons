@@ -417,7 +417,7 @@ async function onMessage(wss, api, ws, message) {
 /**
  * @param {import('node:http').Server} server
  * @param {Object} [options]
- * @param {readonly string[]} [options.allowedIPs] adresses autorisées (défaut : proxy Ingress + loopback)
+ * @param {readonly string[]} [options.allowedIPs] allowed addresses (default: Ingress proxy + loopback)
  */
 export default async function initApi(server, options = {}) {
   const wss = new WebSocket.Server({

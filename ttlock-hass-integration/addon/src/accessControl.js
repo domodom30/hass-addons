@@ -1,19 +1,17 @@
 /**
- * Filtrage des clients par adresse IP source.
+ * Source-IP filtering.
  *
- * L'add-on tourne en `host_network: true` : le port d'Ingress (55099) écoute donc sur
- * toutes les interfaces de l'hôte, LAN compris. Seul le proxy Ingress du Supervisor (et la
- * boucle locale, pour le développement) doit pouvoir l'atteindre — l'authentification
- * Home Assistant est faite par ce proxy, pas par l'add-on.
+ * With `host_network: true` the Ingress port (55099) listens on every host interface,
+ * LAN included. Only the Supervisor Ingress proxy (and loopback, for development) may
+ * reach it: Home Assistant authentication is done by that proxy, not by the add-on.
  *
- * Ce filtre doit couvrir LES DEUX chemins d'entrée du serveur HTTP : les requêtes Express
- * ET les upgrades WebSocket (`/api`), que le serveur `ws` traite directement sans passer
- * par les middlewares Express.
+ * Must cover BOTH entry points: Express requests AND WebSocket upgrades (`/api`), which
+ * `ws` handles without going through Express middleware.
  *
- * Module pur (aucune dépendance) pour rester testable sans node_modules.
+ * Dependency-free so it can be tested without node_modules.
  */
 
-/** Proxy Ingress du Supervisor (IPv4 et IPv4-mappée) + boucle locale. */
+/** Supervisor Ingress proxy (IPv4 and IPv4-mapped) + loopback. */
 export const DEFAULT_ALLOWED_IPS = Object.freeze(['172.30.32.2', '::ffff:172.30.32.2', '::1', '::ffff:127.0.0.1']);
 
 /**
@@ -26,8 +24,8 @@ export function isAllowedAddress(address, allowed = DEFAULT_ALLOWED_IPS) {
 }
 
 /**
- * Hook `verifyClient` (forme asynchrone) pour `new WebSocket.Server(...)` : refuse
- * l'upgrade avec un 403 si l'adresse source n'est pas autorisée.
+ * Async `verifyClient` hook for `new WebSocket.Server(...)`: rejects the upgrade with
+ * 403 when the source address is not allowed.
  * @param {readonly string[]} [allowed]
  * @returns {(info: {req: import('node:http').IncomingMessage}, cb: (ok: boolean, code?: number, message?: string) => void) => void}
  */

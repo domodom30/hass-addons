@@ -38,8 +38,8 @@ const LOCKED = 0;
 const UNLOCKED = 1;
 
 /**
- * Serrure factice : connect() instantané, lock()/unlock() asynchrones qui journalisent
- * l'ordre réel d'exécution — c'est l'ordre physique qui compte pour une porte.
+ * Fake lock: instant connect(), async lock()/unlock() that record the actual execution
+ * order (the physical order is what matters for a door).
  */
 function makeLock(address, { failFirst = 0, actuationMs = 20 } = {}) {
   const lock = new EventEmitter();
@@ -171,8 +171,8 @@ test('vérification d’état : un connect raté arme quand même le cooldown (p
 });
 
 /**
- * Serrure en attente de vérification d'état (bit isUnlock retombé) avec un journal factice.
- * `newOps` sont ajoutées au journal à la lecture.
+ * Lock waiting for a status check (isUnlock bit dropped) with a fake log.
+ * `newOps` are appended to the log when it is read.
  */
 function makeStatusCheckLock(address, { newEvents = true, newOps = [] } = {}) {
   const { lock } = makeLock(address);

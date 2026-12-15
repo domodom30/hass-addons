@@ -87,15 +87,12 @@ export function discoveryConfigTopic(prefix, component, id, objectId) {
 }
 
 /**
- * Entités de découverte retirées en 2.6.7, listées ici comme unique source de vérité
- * pour leur purge. La découverte MQTT est retained : sans republication d'un payload
- * vide sur leur topic de config, Home Assistant conserverait indéfiniment les entités
- * orphelines des installations existantes.
+ * Discovery entities removed in 2.6.7, listed here as the single source for their purge.
+ * Discovery is retained: without an empty payload on their config topic, Home Assistant
+ * would keep the orphaned entities of existing installs forever.
  *
- * Ces trois capteurs n'étaient que des projections plates de champs déjà exposés en
- * attributs de `last_operation` / `last_access` (mêmes topics), et leur juxtaposition
- * mélangeait deux chronologies distinctes — toutes les opérations d'un côté, le dernier
- * accès par identifiant de l'autre.
+ * These three sensors only flattened fields already exposed as `last_operation` /
+ * `last_access` attributes, and mixed two timelines (all operations vs. last access).
  * @type {ReadonlyArray<[string, string]>}
  */
 export const REMOVED_DISCOVERY_OBJECT_IDS = Object.freeze([
@@ -135,8 +132,8 @@ function _moreRecent(best, op) {
  * Record types in the UNLOCK category that are NOT a real access method but
  * door-sensor side effects, so they must not mask the credential that opened
  * the door on the "last access" sensor:
- *  - 31 = DOOR_SENSOR_UNLOCK ("Ouverture capteur de porte")
- *  - 32 = DOOR_GO_OUT ("Passage sortie enregistré")
+ *  - 31 = DOOR_SENSOR_UNLOCK (door opened)
+ *  - 32 = DOOR_GO_OUT (exit recorded)
  * Values mirror the SDK `LogOperate` enum; kept inline so this module stays
  * dependency-free (like DATA_PREFIX et al.).
  */
@@ -252,22 +249,21 @@ export function buildLastOperationPayload(op) {
 }
 
 /**
- * recordType du journal comptabilisé par le capteur de diagnostic « door sensor faults » :
- * 64 = alarme « porte non fermée » (table TTLock). Ce capteur comptait auparavant le type 46,
- * qui est en réalité un déverrouillage par le bouton de la serrure (voir recordTypes.js).
+ * Record type counted by the "door sensor faults" sensor: 64 = "door not closed" alarm
+ * (TTLock table). It used to count type 46, which is actually an unlock by the lock
+ * button (see recordTypes.js).
  */
 export const DOOR_SENSOR_FAULT_RECORD_TYPE = 64;
 
 /**
- * Résumé diagnostique des anomalies du capteur de porte présentes dans le journal.
+ * Diagnostic summary of door-sensor faults found in the log.
  *
- * Purement descriptif : le capteur est interne à la serrure, rien côté add-on ne peut le
- * corriger. Mais c'est lui qui commande le verrouillage à la fermeture, donc ses anomalies
- * expliquent les refermetures que la serrure elle-même n'enregistre pas — sans cette
- * remontée, le défaut matériel reste invisible et se lit à tort comme un bug d'intégration.
+ * Descriptive only: the sensor is inside the lock and the add-on cannot fix it. But it
+ * drives locking on close, so its faults explain re-locks the lock does not record;
+ * without this, a hardware fault looks like an integration bug.
  *
- * Fenêtre = le journal persisté (borné par l'option `max_oplog`), d'où `window_size` : un
- * compte brut serait ininterprétable sans savoir sur combien d'opérations il porte.
+ * Window = the persisted log (capped by `max_oplog`), hence `window_size`: a raw count
+ * means nothing without the number of operations it covers.
  * @param {Array<{recordType?: number, operateDate?: number, recordNumber?: number}>} operations
  */
 export function buildDoorSensorFaultPayload(operations) {

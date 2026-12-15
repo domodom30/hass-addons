@@ -1,50 +1,44 @@
 /**
- * Détection d'un monitor BLE « mort mais déclaré vivant ».
+ * Detects a BLE monitor that is dead but reports itself alive.
  *
- * Tout l'édifice de reprise du scan repose sur l'état que le scanner rapporte sur
- * lui-même : `TTLockClient.isMonitoring()`, la garde d'idempotence de `startMonitor()` et
- * le `_ensureMonitoring()` du manager s'y fient tous. Si un transport meurt sans le
- * signaler, cet état ment de façon cohérente et plus rien ne peut réparer — la radio
- * n'écoute plus, l'addon la croit active, et le watchdog de disponibilité finit par
- * publier toutes les serrures en `offline` alors qu'elles sont à portée.
+ * Scan recovery relies on the scanner's own state (`TTLockClient.isMonitoring()`, the
+ * `startMonitor()` guard, the manager's `_ensureMonitoring()`). If a transport dies
+ * silently, that state lies consistently: the radio no longer listens, the add-on thinks
+ * it does, and the availability watchdog ends up marking every lock `offline`.
  *
- * Le seul signal qui ne peut pas mentir est la réception effective de publicités BLE.
- * Une serrure TTLock émet toutes les quelques secondes : un silence prolongé alors qu'on
- * se croit en écoute est la signature d'un état périmé, quelle qu'en soit la cause.
+ * Only received advertisements cannot lie. A TTLock advertises every few seconds, so a
+ * long silence while "monitoring" means the state is stale, whatever the cause.
  *
- * Module volontairement sans dépendance au SDK (fonction pure) : `manager.js` n'est pas
- * importable en test à cause du binding noble natif — même découpage que `oplog.js`.
+ * Pure function, no SDK dependency: `manager.js` cannot be imported in tests because of
+ * the native noble binding (same split as `oplog.js`).
  */
 
 /**
- * Silence toléré avant de conclure que l'état ment. 90 s (et non 3 min) : une serrure
- * émet toutes les quelques secondes, et pendant ces 3 minutes plus aucun changement d'état
- * n'arrivait à HA (observé : reprise forcée seulement après 180 s de silence).
+ * Silence tolerated before deciding the state lies. 90 s rather than 3 min: locks
+ * advertise every few seconds, and HA received no state change during those 3 minutes.
  */
 export const MONITOR_SILENCE_MS = 90 * 1000;
 
 /**
- * Délai minimum entre deux reprises forcées : quand les serrures sont réellement hors de
- * portée, le silence est légitime et se prolonge indéfiniment.
+ * Minimum delay between two forced recoveries: when locks are really out of range the
+ * silence is legitimate and lasts forever.
  *
- * 90 s et non 5 min : le cooldown protège du cas « silence légitime », mais il s'appliquait
- * aussi au cas « la reprise n'a rien réparé ». Une reprise inefficace gelait alors l'état des
- * serrures pendant 5 minutes de plus, sans que rien ne le signale — observé en production
- * sous la forme de trous de plus de 15 minutes, dont seul un redémarrage de l'add-on sortait.
- * L'escalade (cf. _verifyMonitorRecovery dans manager.js) traite la reprise inefficace ;
- * ce délai n'a plus qu'à espacer les tentatives.
+ * 90 s rather than 5 min: the cooldown also applied when a recovery fixed nothing, which
+ * froze lock state 5 more minutes (seen in production as 15+ min gaps that only an add-on
+ * restart ended). Failed recoveries are now escalated (_verifyMonitorRecovery in
+ * manager.js); this delay only spaces attempts.
  */
 export const MONITOR_RECOVERY_COOLDOWN_MS = 90 * 1000;
 
 /**
  * @param {object} params
- * @param {boolean} params.monitoring état déclaré par le SDK (`client.isMonitoring()`)
- * @param {Iterable<number>} params.lastSeen horodatages du dernier contact BLE par serrure
+ * @param {boolean} params.monitoring state reported by the SDK (`client.isMonitoring()`)
+ * @param {Iterable<number>} params.lastSeen last BLE contact time per lock
  * @param {number} params.now
- * @param {number} [params.lastRecoveryAt] horodatage de la dernière reprise forcée
+ * @param {number} [params.lastRecoveryAt] time of the last forced recovery
  * @param {number} [params.silenceMs]
  * @param {number} [params.cooldownMs]
- * @returns {boolean} true s'il faut forcer un cycle stop/start du monitor
+ * @returns {boolean} true if the monitor needs a forced stop/start cycle
  */
 export function shouldForceMonitorRecovery({
   monitoring,
