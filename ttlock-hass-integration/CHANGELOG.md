@@ -1,6 +1,14 @@
 # Changelog
 
 
+## [3.1.16] — 2026-12-15
+
+### 🔧 Changed
+
+- **Code comments in English**: the French comments in the add-on sources
+  (`addon/`, `frontend/src/`, `start.sh`) are now in shorter English. No
+  behaviour change; log messages and UI texts are unchanged.
+
 ## [3.1.15] — 2026-12-15
 
 ### 🐛 Fixed

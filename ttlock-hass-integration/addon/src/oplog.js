@@ -1,49 +1,44 @@
 /**
- * Lecture incrémentale du journal opérationnel d'une serrure TTLock.
+ * Incremental read of a TTLock operation log.
  *
- * Module volontairement sans dépendance au SDK (il ne fait qu'appeler des méthodes de
- * l'objet `lock` qu'on lui passe) : le binding BLE natif ne se charge pas partout, et
- * cette logique doit rester testable avec une serrure factice.
+ * No SDK dependency (it only calls methods of the `lock` it is given): the native BLE
+ * binding does not load everywhere, and this logic must be testable with a fake lock.
  *
- * Pourquoi ne pas simplement appeler `lock.getOperationLog(true, …)` :
- * son mode « all » rejoue, à chaque cycle, un backfill de TOUTES les séquences absentes
- * du cache entre 0 et maxRecordNumber. Comme le journal persisté est volontairement borné
- * (Store.MAX_OPLOG), ces « trous » se comptent en milliers et ne se comblent jamais
- * (journal firmware circulaire). La lecture dépassait alors tout budget raisonnable, la
- * serrure se déconnectait, et la boucle de backfill du SDK — non gardée par isConnected() —
- * continuait à tourner en arrière-plan puis entrait en collision avec la session suivante
- * (« Command already in progress » → macro_adminLogin en échec → adminAuth absent),
- * verrouillant l'addon dans une boucle d'échecs permanente.
+ * Why not `lock.getOperationLog(true, …)`: its "all" mode backfills, on every call, EVERY
+ * sequence missing from the cache between 0 and maxRecordNumber. The persisted log is
+ * capped (Store.MAX_OPLOG), so these gaps number in the thousands and never close (the
+ * firmware log is circular). The read outran any budget, the lock disconnected, and the
+ * SDK backfill loop (not guarded by isConnected()) kept running and collided with the next
+ * session ("Command already in progress" -> macro_adminLogin fails -> no adminAuth),
+ * locking the add-on in a permanent failure loop.
  *
- * Le rattrapage complet des trous anciens reste disponible via le rafraîchissement manuel
- * de l'UI (manager.getOperationLog, budget 120 s).
+ * Full backfill of old gaps is still available through the UI manual refresh
+ * (manager.getOperationLog, 120 s budget).
  *
- * Journal CIRCULAIRE — pourquoi la sonde s'ancre sur la date et non sur l'index :
- * le firmware borne son journal (plafond observé ≈ 4998 sur R6) puis réécrit sur des index
- * bas. Une sonde partant de `max(recordNumber) + 1` interroge alors des séquences situées
- * au-delà de la fin de l'anneau et ne revient jamais sur la zone réellement écrite :
- * l'addon devient définitivement aveugle aux nouvelles opérations. L'ancre correcte est la
- * TÊTE D'ÉCRITURE — l'enregistrement de `operateDate` le plus récent — et le critère de
- * nouveauté est la date, seule grandeur monotone du journal.
+ * CIRCULAR log, why the probe anchors on the date and not the index: the firmware caps its
+ * log (about 4998 on R6) then rewrites low indexes. A probe starting at
+ * `max(recordNumber) + 1` asks for sequences past the end of the ring and never returns to
+ * the written area: the add-on goes blind to new operations. The right anchor is the WRITE
+ * HEAD (the record with the latest `operateDate`), and newness is judged on the date, the
+ * only monotonic value of the log.
  */
 
 import { latestOperation, isNewerOperation } from './mqttTopics.js';
 
-/** Sondes vides consécutives avant d'admettre qu'il n'y a plus rien à lire. */
+/** Consecutive empty probes before deciding there is nothing left to read. */
 export const PROBE_MAX_CONSECUTIVE_EMPTY = 5;
 
-/** Budget global de la sonde : la session BLE d'une serrure TTLock est courte. */
+/** Overall probe budget: a TTLock BLE session is short. */
 export const PROBE_BUDGET_MS = 20 * 1000;
 
 /**
- * Tête d'écriture du firmware telle que la reflète le cache : l'enregistrement de
- * `operateDate` la plus récente (départage par recordNumber desc). C'est l'ancre de la
- * sonde et le point de référence de la nouveauté — contrairement au plus grand
- * recordNumber, elle reste correcte après un tour du journal circulaire.
- * Réutilise l'ordre de tri unique du projet (mqttTopics.latestOperation), le même que
- * store._denseOperationLog et le frontend.
+ * Firmware write head as seen in the cache: the record with the latest `operateDate`
+ * (ties broken by recordNumber desc). Probe anchor and newness reference; unlike the
+ * highest recordNumber, it stays right after the circular log wraps.
+ * Uses the project's single sort order (mqttTopics.latestOperation), shared with
+ * store._denseOperationLog and the frontend.
  * @param {any} lock
- * @returns {object|null} null si le cache est vide ou absent
+ * @returns {object|null} null if the cache is empty or missing
  */
 export function newestRecord(lock) {
   if (!lock || !Array.isArray(lock.operationLog)) return null;
@@ -51,30 +46,30 @@ export function newestRecord(lock) {
 }
 
 /**
- * Sonde les enregistrements AJOUTÉS depuis la dernière lecture, à partir de la séquence
- * suivant la tête d'écriture. Le flux « new events » 0xffff du firmware ne les renvoie pas
- * (cf. SDK TTLock.js) : seule une sonde séquentielle les fait apparaître.
+ * Probe the records ADDED since the last read, starting after the write head. The
+ * firmware's 0xffff "new events" stream does not return them (see SDK TTLock.js): only a
+ * sequential probe finds them.
  *
- * Reprend la sémantique du probe interne du SDK — wrap-around inclus : passé la fin du
- * journal, le firmware réémet un vieil enregistrement, compté comme « vide » pour que la
- * sonde puisse terminer — mais avec des bornes adaptées au chemin automatique :
- * 5 sondes vides consécutives au lieu de 20, plus un budget temps global.
+ * Same semantics as the SDK's internal probe, wrap-around included (past the end of the
+ * log the firmware echoes an old record, counted as "empty" so the probe can stop), but
+ * with bounds suited to the automatic path: 5 consecutive empty probes instead of 20,
+ * plus an overall time budget.
  *
- * Deux différences essentielles avec le probe du SDK :
- *  - la nouveauté se juge sur `operateDate`, pas sur `recordNumber` (journal circulaire) ;
- *  - la tête avance à chaque trouvaille, de sorte que la sonde suit l'écriture séquentielle
- *    du firmware même quand celle-ci est repartie sur des index bas.
+ * Two key differences with the SDK probe:
+ *  - newness is judged on `operateDate`, not `recordNumber` (circular log);
+ *  - the head moves with each find, so the probe follows the firmware's sequential
+ *    writes even after they restarted at low indexes.
  *
- * Bouclage : quand le firmware répond avec un pointeur de séquence EN ARRIÈRE (typiquement
- * l'enregistrement d'init, nextSeq=2), c'est son signal de fin d'anneau — on le suit une
- * seule fois par lecture, ce qui permet de retrouver la zone réécrite sans jamais boucler.
+ * Wrap: when the firmware answers with a sequence pointer that goes BACKWARDS (typically
+ * the init record, nextSeq=2), it signals the end of the ring. It is followed once per
+ * read, which finds the rewritten area without ever looping.
  *
- * Écrit directement dans `lock.operationLog` (couplage interne au SDK, comme
- * `lock.adminAuth` / `lock.newEvents` ailleurs) puis émet `dataUpdated` une seule fois
- * pour déclencher la persistance via TTLockClient → manager._onUpdatedLockData.
+ * Writes straight into `lock.operationLog` (SDK internal coupling, like `lock.adminAuth` /
+ * `lock.newEvents` elsewhere), then emits `dataUpdated` once to trigger persistence via
+ * TTLockClient -> manager._onUpdatedLockData.
  * @param {any} lock
- * @param {object|null} head tête d'écriture connue avant la sonde (cf. newestRecord)
- * @returns {Promise<number>} nombre d'enregistrements ajoutés
+ * @param {object|null} head write head known before the probe (see newestRecord)
+ * @returns {Promise<number>} number of records added
  */
 export async function probeAppendedOperations(lock, head) {
   if (typeof lock.probeOperationLog !== 'function' || !Array.isArray(lock.operationLog)) return 0;
@@ -92,9 +87,9 @@ export async function probeAppendedOperations(lock, head) {
       const response = await lock.probeOperationLog(sequence);
       if (response === null) break;
       nextSequence = response.sequence;
-      // Une page peut porter plusieurs enregistrements, du plus récent au plus ancien.
-      // Chacun est jugé contre la tête d'AVANT la page ; la tête n'avance qu'une fois la
-      // page traitée. Sinon, après le plus récent, les autres seraient rejetés et perdus.
+      // A page can hold several records, newest first. Each one is compared with the head
+      // from BEFORE the page, and the head only moves once the page is done; otherwise the
+      // records after the newest would be rejected and lost.
       const pageStart = cursor;
       for (const entry of response.data || []) {
         if (entry && typeof entry.recordNumber === 'number' && isNewerOperation(entry, pageStart)) {
@@ -122,26 +117,25 @@ export async function probeAppendedOperations(lock, head) {
 }
 
 /**
- * Décide quelles opérations d'une lecture sont réellement nouvelles, et où replacer les
- * seuils de déduplication. Fonction pure : c'est le cœur du correctif « journal
- * circulaire », il doit être vérifiable sans BLE ni SDK.
+ * Decide which operations of a read are really new, and where to move the dedup
+ * thresholds. Pure function: it is the core of the circular-log fix and must be testable
+ * without BLE or SDK.
  *
- * Deux resynchronisations sont possibles, toutes deux signalées par `resynced` :
- *  - AMORÇAGE : montée depuis une version qui ne mémorisait que le recordNumber
- *    (`lastDate === 0` alors qu'un seuil numérique existe) — on adopte la date de la tête
- *    au lieu de considérer tout le cache comme neuf ;
- *  - RÉALIGNEMENT : la tête d'écriture est passée SOUS le seuil numérique, c'est-à-dire
- *    que le firmware a bouclé son journal (ou a été remis à zéro) — le seuil numérique
- *    suit la tête, la date reste le juge.
+ * Two resyncs are possible, both flagged by `resynced`:
+ *  - SEEDING: upgrade from a version that only stored recordNumber (`lastDate === 0` while
+ *    a numeric threshold exists): adopt the head's date instead of treating the whole
+ *    cache as new;
+ *  - REALIGNMENT: the write head went BELOW the numeric threshold, i.e. the firmware log
+ *    wrapped (or was reset): the numeric threshold follows the head, the date still decides.
  *
- * `resynced` sert à publier le rattrapage sur les capteurs SANS émettre d'évènements :
- * rejouer des heures d'opérations déclencherait rétroactivement les automations HA.
+ * `resynced` lets the sensors catch up WITHOUT emitting events: replaying hours of
+ * operations would fire HA automations after the fact.
  *
- * @param {Array} operations journal complet en cache après lecture
- * @param {object|null} head tête d'écriture connue AVANT la sonde (cf. newestRecord)
- * @param {{lastRecord?: number, lastDate?: number}} state seuils persistés
+ * @param {Array} operations full cached log after the read
+ * @param {object|null} head write head known BEFORE the probe (see newestRecord)
+ * @param {{lastRecord?: number, lastDate?: number}} state persisted thresholds
  * @returns {{newOps: Array, lastRecord: number, lastDate: number, resynced: boolean}}
- *   `lastRecord`/`lastDate` sont les seuils à persister, nouveautés ou non.
+ *   `lastRecord`/`lastDate` are the thresholds to persist, new operations or not.
  */
 export function selectNewOperations(operations, head, state = {}) {
   let threshold = state.lastRecord || 0;
@@ -173,11 +167,11 @@ export function selectNewOperations(operations, head, state = {}) {
 }
 
 /**
- * Flux 0xffff puis sonde des enregistrements ajoutés.
+ * 0xffff stream, then probe for added records.
  * @param {any} lock
  * @returns {Promise<{adminOk: boolean, operations: Array, head: object|null}>}
- *   `head` = tête d'écriture AVANT la sonde. Le manager en a besoin pour distinguer
- *   ce qui vient d'être découvert de ce qu'il connaissait déjà.
+ *   `head` = write head BEFORE the probe; the manager needs it to tell what was just
+ *   found from what it already knew.
  */
 export async function readOperationLogIncremental(lock) {
   await lock.getOperationLog(false, false);

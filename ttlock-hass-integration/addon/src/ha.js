@@ -580,11 +580,9 @@ class HomeAssistant {
   }
 
   /**
-   * Mise à jour rapide de l'état de la serrure (battery/rssi/state) depuis le cache BLE,
-   * émise par _handleLockedStatusUpdate avant que la connexion BLE soit établie pour lire
-   * le journal opérationnel. Ne publie PAS last_operation ni last_access (données pas encore
-   * disponibles à cet instant — elles seront publiées par _onLockUnlock/_onLockLock après
-   * la lecture complète du log via _processOperationLog).
+   * Fast state update (battery/rssi/state) from the BLE cache, emitted before the
+   * connection that reads the log. Does NOT publish last_operation/last_access: they are
+   * not known yet and are published by _onLockUnlock/_onLockLock after _processOperationLog.
    * @param {import('ttlock-sdk-js').TTLock} lock
    */
   async _onLockStateUpdated(lock) {
@@ -725,7 +723,7 @@ class HomeAssistant {
 
   /**
    * @param {string} address
-   * @param {boolean} ok résultat de manager.lockLock/unlockLock
+   * @param {boolean} ok result of manager.lockLock/unlockLock
    */
   _afterLockCommand(address, ok) {
     if (ok === true) return;

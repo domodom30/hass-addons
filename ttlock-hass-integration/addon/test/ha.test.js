@@ -83,7 +83,7 @@ function fakeLock(overrides = {}) {
   };
 }
 
-/** Les HomeAssistant créés s'abonnent au manager (singleton) : on les détache entre tests. */
+/** HomeAssistant instances subscribe to the manager (singleton): detach them between tests. */
 const instances = [];
 async function connectedHa(options = {}) {
   const ha = new HomeAssistant({ mqttUrl: 'mqtt://broker:1883', ...options });
@@ -285,7 +285,7 @@ test('disponibilité par serrure : offline / online retained', async () => {
   );
 });
 
-/** Attend la fin des promesses lancées (non attendues) par _onMQTTMessage. */
+/** Wait for the promises started (not awaited) by _onMQTTMessage. */
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 test('commandes MQTT : LOCK / UNLOCK routés vers la bonne serrure, le reste ignoré', async () => {

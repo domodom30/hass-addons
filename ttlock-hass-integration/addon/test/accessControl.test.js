@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_ALLOWED_IPS, isAllowedAddress, createWsVerifyClient } from '../src/accessControl.js';
 
-/** Appelle le hook verifyClient comme le fait `ws` et renvoie ce qu'il a répondu. */
+/** Call the verifyClient hook the way `ws` does and return its answer. */
 function verify(hook, remoteAddress) {
   let result;
   hook({ req: { socket: { remoteAddress } } }, (ok, code, message) => {

@@ -1,19 +1,16 @@
 /**
- * Corrections de la table des types d'enregistrement (recordType) du SDK.
+ * Fixes to the SDK record type (recordType) table.
  *
- * Le SDK (`LogOperate*`) décrit 42–48 comme des alarmes (sabotage, batterie faible, porte
- * non verrouillée, porte ouverte, anomalie du capteur, clavier verrouillé, bouton reset).
- * La table de référence de TTLock (« Description of record type of the original records
- * read by APP SDK from lock ») dit autre chose :
- *   42/43 courrier reçu · 44 sabotage · 45 verrouillage automatique ·
- *   46 déverrouillage par touche · 47 verrouillage par touche · 48 système verrouillé ·
- *   64 alarme porte non fermée.
- * Constaté sur la serrure réelle : un appui sur le bouton produit un type 46, suivi de
- * 31 (porte ouverte) puis 30 (porte fermée, reverrouillage par le capteur), ou d'un 47 quand
- * la porte n'est pas ouverte — jamais d'alarme.
+ * The SDK (`LogOperate*`) describes 42-48 as alarms (tamper, low battery, door not
+ * locked, door open, sensor fault, keypad locked, reset button). TTLock's reference table
+ * ("Description of record type of the original records read by APP SDK from lock") says:
+ *   42/43 mail received · 44 tamper · 45 auto lock · 46 unlock by button ·
+ *   47 lock by button · 48 system locked · 64 door not closed alarm.
+ * Seen on a real lock: pressing the button gives 46, then 31 (door opened) and 30 (door
+ * closed, re-locked by the sensor), or 47 when the door is not opened. Never an alarm.
  *
- * Ce module corrige la catégorie et le libellé côté add-on, sans attendre un nouveau SDK.
- * Il ne remplace que les types listés ici ; tout le reste continue de venir du SDK.
+ * Fixes category and label in the add-on without waiting for a new SDK. Only the types
+ * listed here are overridden; everything else still comes from the SDK.
  */
 
 /** @typedef {'LOCK'|'UNLOCK'|'FAILED'|'ALARM'|'OTHER'} OperationCategory */
@@ -43,9 +40,9 @@ export const EN_NAME_OVERRIDES = Object.freeze({
 });
 
 /**
- * Catégorie d'un recordType : la correction locale si elle existe, sinon `sdkCategory`.
+ * Category of a recordType: the local fix if any, otherwise `sdkCategory`.
  * @param {number} recordType
- * @param {OperationCategory} sdkCategory catégorie calculée à partir de `LogOperateCategory`
+ * @param {OperationCategory} sdkCategory category derived from `LogOperateCategory`
  * @returns {OperationCategory}
  */
 export function resolveCategory(recordType, sdkCategory) {

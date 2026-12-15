@@ -67,9 +67,8 @@ class WsApi {
   }
 
   /**
-   * Journal envoyé à tous les clients sans demande de leur part (lecture automatique).
-   * `pushed` distingue ce message d'une réponse : le frontend ne doit pas y voir la fin
-   * d'une lecture qu'il aurait lui-même lancée (spinner « Rafraîchir »).
+   * Push the log to every client (automatic read, not a reply). `pushed` tells the
+   * frontend this does not end a refresh it started itself.
    * @param {WebSocket.Server} wss
    * @param {string} address
    * @param {Array} operations

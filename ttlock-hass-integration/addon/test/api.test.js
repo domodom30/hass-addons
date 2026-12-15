@@ -61,8 +61,8 @@ class FakeSocket extends EventEmitter {
 }
 
 /**
- * Laisse les handlers async (non attendus par l'émetteur) aller au bout, y compris la
- * pause de 10 ms de handleSettings avant sa confirmation.
+ * Let async handlers (not awaited by the emitter) finish, including handleSettings'
+ * 10 ms pause before its confirmation.
  */
 const flush = async () => {
   for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
@@ -72,7 +72,7 @@ const flush = async () => {
 let wss;
 let sock;
 
-/** Envoie un message comme `ws` ≥ 8 le livre : texte dans un Buffer. */
+/** Send a message the way `ws` >= 8 delivers it: text in a Buffer. */
 async function send(message) {
   sock.sent.length = 0;
   sock.emit('message', Buffer.from(typeof message === 'string' ? message : JSON.stringify(message)));
@@ -82,7 +82,7 @@ async function send(message) {
 
 const errors = (sent) => sent.filter((m) => m.type === 'error').map((m) => m.data.message);
 
-/** Remplace des méthodes du manager (singleton) le temps d'un test, en notant les appels. */
+/** Replace manager (singleton) methods for one test, recording the calls. */
 const calls = [];
 function stubManager(methods) {
   for (const [name, impl] of Object.entries(methods)) {
@@ -250,7 +250,7 @@ test('config : export de lockData, import JSON invalide refusé', async () => {
   assert.deepEqual(calls, []);
 });
 
-/** Capture console.error/warn le temps d'un appel (pour vérifier qu'aucune clé n'y fuit). */
+/** Capture console.error/warn during a call (to check that no key leaks there). */
 async function captureLogs(fn) {
   const logs = [];
   const { error, warn } = console;
